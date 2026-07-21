@@ -1,0 +1,312 @@
+# Review package: 787c010..HEAD
+
+## Commits
+3365991 feat: 添加 ModelConfigDO 实体、Mapper 和 DTO 类
+
+## Files changed
+ .../request/ModelConfigCreateRequest.java          | 51 +++++++++++++++++++
+ .../controller/request/ModelConfigTestRequest.java | 36 ++++++++++++++
+ .../request/ModelConfigUpdateRequest.java          | 51 +++++++++++++++++++
+ .../hh/ai/model/controller/vo/ModelConfigVO.java   | 42 ++++++++++++++++
+ .../com/hh/ai/model/dao/entity/ModelConfigDO.java  | 57 ++++++++++++++++++++++
+ .../hh/ai/model/dao/mapper/ModelConfigMapper.java  | 24 +++++++++
+ 6 files changed, 261 insertions(+)
+
+## Diff
+diff --git a/infer-ai/src/main/java/com/hh/ai/model/controller/request/ModelConfigCreateRequest.java b/infer-ai/src/main/java/com/hh/ai/model/controller/request/ModelConfigCreateRequest.java
+new file mode 100644
+index 0000000..685f7b1
+--- /dev/null
++++ b/infer-ai/src/main/java/com/hh/ai/model/controller/request/ModelConfigCreateRequest.java
+@@ -0,0 +1,51 @@
++/*
++ * Licensed to the Apache Software Foundation (ASF) under one or more
++ * contributor license agreements.  See the NOTICE file distributed with
++ * this work for additional information regarding copyright ownership.
++ * The ASF licenses this file to You under the Apache License, Version 2.0
++ * (the "License"); you may not use this file except in compliance with
++ * the License.  You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.hh.ai.model.controller.request;
++
++import lombok.Data;
++
++/**
++ * 模型配置创建请求
++ */
++@Data
++public class ModelConfigCreateRequest {
++
++    /**
++     * 配置名称
++     */
++    private String name;
++
++    /**
++     * 模型提供商（如 openai / ollama）
++     */
++    private String provider;
++
++    /**
++     * API 密钥
++     */
++    private String apiKey;
++
++    /**
++     * 端点 URL
++     */
++    private String endpointUrl;
++
++    /**
++     * 模型名称
++     */
++    private String modelName;
++}
+diff --git a/infer-ai/src/main/java/com/hh/ai/model/controller/request/ModelConfigTestRequest.java b/infer-ai/src/main/java/com/hh/ai/model/controller/request/ModelConfigTestRequest.java
+new file mode 100644
+index 0000000..a3d4a95
+--- /dev/null
++++ b/infer-ai/src/main/java/com/hh/ai/model/controller/request/ModelConfigTestRequest.java
+@@ -0,0 +1,36 @@
++/*
++ * Licensed to the Apache Software Foundation (ASF) under one or more
++ * contributor license agreements.  See the NOTICE file distributed with
++ * this work for additional information regarding copyright ownership.
++ * The ASF licenses this file to You under the Apache License, Version 2.0
++ * (the "License"); you may not use this file except in compliance with
++ * the License.  You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.hh.ai.model.controller.request;
++
++import lombok.Data;
++
++/**
++ * 模型连通性测试请求
++ */
++@Data
++public class ModelConfigTestRequest {
++
++    /**
++     * 端点 URL
++     */
++    private String endpointUrl;
++
++    /**
++     * API 密钥
++     */
++    private String apiKey;
++}
+diff --git a/infer-ai/src/main/java/com/hh/ai/model/controller/request/ModelConfigUpdateRequest.java b/infer-ai/src/main/java/com/hh/ai/model/controller/request/ModelConfigUpdateRequest.java
+new file mode 100644
+index 0000000..87f8368
+--- /dev/null
++++ b/infer-ai/src/main/java/com/hh/ai/model/controller/request/ModelConfigUpdateRequest.java
+@@ -0,0 +1,51 @@
++/*
++ * Licensed to the Apache Software Foundation (ASF) under one or more
++ * contributor license agreements.  See the NOTICE file distributed with
++ * this work for additional information regarding copyright ownership.
++ * The ASF licenses this file to You under the Apache License, Version 2.0
++ * (the "License"); you may not use this file except in compliance with
++ * the License.  You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.hh.ai.model.controller.request;
++
++import lombok.Data;
++
++/**
++ * 模型配置更新请求（所有字段可选）
++ */
++@Data
++public class ModelConfigUpdateRequest {
++
++    /**
++     * 配置名称
++     */
++    private String name;
++
++    /**
++     * 模型提供商（如 openai / ollama）
++     */
++    private String provider;
++
++    /**
++     * API 密钥
++     */
++    private String apiKey;
++
++    /**
++     * 端点 URL
++     */
++    private String endpointUrl;
++
++    /**
++     * 模型名称
++     */
++    private String modelName;
++}
+diff --git a/infer-ai/src/main/java/com/hh/ai/model/controller/vo/ModelConfigVO.java b/infer-ai/src/main/java/com/hh/ai/model/controller/vo/ModelConfigVO.java
+new file mode 100644
+index 0000000..298b9d7
+--- /dev/null
++++ b/infer-ai/src/main/java/com/hh/ai/model/controller/vo/ModelConfigVO.java
+@@ -0,0 +1,42 @@
++/*
++ * Licensed to the Apache Software Foundation (ASF) under one or more
++ * contributor license agreements.  See the NOTICE file distributed with
++ * this work for additional information regarding copyright ownership.
++ * The ASF licenses this file to You under the Apache License, Version 2.0
++ * (the "License"); you may not use this file except in compliance with
++ * the License.  You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.hh.ai.model.controller.vo;
++
++import lombok.AllArgsConstructor;
++import lombok.Builder;
++import lombok.Data;
++import lombok.NoArgsConstructor;
++
++import java.util.Date;
++
++/**
++ * 模型配置视图对象（不包含 apiKey）
++ */
++@Data
++@NoArgsConstructor
++@AllArgsConstructor
++@Builder
++public class ModelConfigVO {
++
++    private String id;
++    private String name;
++    private String provider;
++    private String endpointUrl;
++    private String modelName;
++    private Date createTime;
++    private Date updateTime;
++}
+diff --git a/infer-ai/src/main/java/com/hh/ai/model/dao/entity/ModelConfigDO.java b/infer-ai/src/main/java/com/hh/ai/model/dao/entity/ModelConfigDO.java
+new file mode 100644
+index 0000000..ee8a935
+--- /dev/null
++++ b/infer-ai/src/main/java/com/hh/ai/model/dao/entity/ModelConfigDO.java
+@@ -0,0 +1,57 @@
++/*
++ * Licensed to the Apache Software Foundation (ASF) under one or more
++ * contributor license agreements.  See the NOTICE file distributed with
++ * this work for additional information regarding copyright ownership.
++ * The ASF licenses this file to You under the Apache License, Version 2.0
++ * (the "License"); you may not use this file except in compliance with
++ * the License.  You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.hh.ai.model.dao.entity;
++
++import com.baomidou.mybatisplus.annotation.*;
++import lombok.AllArgsConstructor;
++import lombok.Builder;
++import lombok.Data;
++import lombok.NoArgsConstructor;
++
++import java.util.Date;
++
++@Data
++@NoArgsConstructor
++@AllArgsConstructor
++@Builder
++@TableName("t_model_config")
++public class ModelConfigDO {
++
++    @TableId(type = IdType.ASSIGN_ID)
++    private String id;
++
++    private String userId;
++
++    private String name;
++
++    private String provider;
++
++    private String apiKey;
++
++    private String endpointUrl;
++
++    private String modelName;
++
++    @TableField(fill = FieldFill.INSERT)
++    private Date createTime;
++
++    @TableField(fill = FieldFill.INSERT_UPDATE)
++    private Date updateTime;
++
++    @TableLogic
++    private Integer deleted;
++}
+diff --git a/infer-ai/src/main/java/com/hh/ai/model/dao/mapper/ModelConfigMapper.java b/infer-ai/src/main/java/com/hh/ai/model/dao/mapper/ModelConfigMapper.java
+new file mode 100644
+index 0000000..5346a4d
+--- /dev/null
++++ b/infer-ai/src/main/java/com/hh/ai/model/dao/mapper/ModelConfigMapper.java
+@@ -0,0 +1,24 @@
++/*
++ * Licensed to the Apache Software Foundation (ASF) under one or more
++ * contributor license agreements.  See the NOTICE file distributed with
++ * this work for additional information regarding copyright ownership.
++ * The ASF licenses this file to You under the Apache License, Version 2.0
++ * (the "License"); you may not use this file except in compliance with
++ * the License.  You may obtain a copy of the License at
++ *
++ *     http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++package com.hh.ai.model.dao.mapper;
++
++import com.baomidou.mybatisplus.core.mapper.BaseMapper;
++import com.hh.ai.model.dao.entity.ModelConfigDO;
++
++
++public interface ModelConfigMapper extends BaseMapper<ModelConfigDO> {
++}

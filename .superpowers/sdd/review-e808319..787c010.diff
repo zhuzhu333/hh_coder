@@ -1,0 +1,46 @@
+# Review package: e808319..HEAD
+
+## Commits
+787c010 feat: 引入 AgentScope 和 OkHttp 依赖
+
+## Files changed
+ infer-ai/pom.xml | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+## Diff
+diff --git a/infer-ai/pom.xml b/infer-ai/pom.xml
+index 15d0c79..0a155c5 100644
+--- a/infer-ai/pom.xml
++++ b/infer-ai/pom.xml
+@@ -19,12 +19,30 @@
+     <dependencies>
+         <dependency>
+             <groupId>org.hh</groupId>
+             <artifactId>framework</artifactId>
+             <version>${project.version}</version>
+         </dependency>
+         <dependency>
+             <groupId>com.mysql</groupId>
+             <artifactId>mysql-connector-j</artifactId>
+         </dependency>
++
++        <!-- AgentScope 依赖（预留） -->
++        <dependency>
++            <groupId>io.github.agentscope4j</groupId>
++            <artifactId>agentscope-harness</artifactId>
++            <version>0.1.2</version>
++        </dependency>
++        <dependency>
++            <groupId>io.github.agentscope4j</groupId>
++            <artifactId>agentscope-extensions-model-openai</artifactId>
++            <version>0.1.2</version>
++        </dependency>
++
++        <!-- HTTP 客户端（连通性测试用） -->
++        <dependency>
++            <groupId>com.squareup.okhttp3</groupId>
++            <artifactId>okhttp</artifactId>
++        </dependency>
+     </dependencies>
+ </project>
+\ No newline at end of file
