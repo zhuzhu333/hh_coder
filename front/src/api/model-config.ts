@@ -36,7 +36,7 @@ export async function deleteModelConfig(id: string) {
   await client.delete(`/model-configs/${id}`);
 }
 
-export async function testConnectivity(endpointUrl: string, apiKey: string) {
-  const res = await client.post('/model-configs/test', { endpointUrl, apiKey });
+export async function testConnectivity(id: string) {
+  const res = await client.post('/model-configs/test', { id });
   return res.data.data as string[];
 }

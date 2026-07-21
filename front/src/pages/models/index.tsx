@@ -32,7 +32,6 @@ export default function ModelsPage() {
   const [form, setForm] = useState<FormData>(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [testTarget, setTestTarget] = useState<ModelConfigVO | null>(null);
-  const [testApiKey, setTestApiKey] = useState('');
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<TestResult>(null);
 
@@ -100,7 +99,6 @@ export default function ModelsPage() {
 
   const openTest = (model: ModelConfigVO) => {
     setTestTarget(model);
-    setTestApiKey('');
     setTestResult(null);
   };
 
@@ -108,14 +106,10 @@ export default function ModelsPage() {
     if (!testTarget) {
       return;
     }
-    if (!testApiKey.trim()) {
-      alert('请输入 API Key');
-      return;
-    }
     setTesting(true);
     setTestResult(null);
     try {
-      const modelList = await testConnectivity(testTarget.endpointUrl, testApiKey);
+      const modelList = await testConnectivity(testTarget.id);
       setTestResult({ ok: true, models: modelList });
     } catch (error) {
       setTestResult({ ok: false, error: error instanceof Error ? error.message : '连接失败' });
@@ -244,13 +238,6 @@ export default function ModelsPage() {
       <Modal open={Boolean(testTarget)} title="连通性测试" onClose={() => setTestTarget(null)}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <Input label="Endpoint URL" value={testTarget?.endpointUrl ?? ''} readOnly />
-          <Input
-            label="API Key"
-            type="password"
-            value={testApiKey}
-            onChange={(event) => setTestApiKey(event.target.value)}
-            autoFocus
-          />
           {testResult && (
             <div
               style={{

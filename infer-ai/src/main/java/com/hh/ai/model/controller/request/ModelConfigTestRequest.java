@@ -25,6 +25,11 @@ import lombok.Data;
 public class ModelConfigTestRequest {
 
     /**
+     * 模型配置 ID
+     */
+    private String id;
+
+    /**
      * 端点 URL
      */
     private String endpointUrl;

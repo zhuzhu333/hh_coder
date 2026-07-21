@@ -15,9 +15,9 @@ spring:
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
     type: com.zaxxer.hikari.HikariDataSource
-    username: root
-    password: root
-    url: jdbc:mysql://localhost:3306/hh_coder?useUnicode=true&characterEncoding=utf8mb4&serverTimezone=Asia/Shanghai
+    username: ceat
+    password: Ceat@2019
+    url: jdbc:mysql://rm-bp12230qe301uh2riio.mysql.rds.aliyuncs.com:3306/hh_coder?useUnicode=true&characterEncoding=utf-8&zeroDateTimeBehavior=convertToNull&transformedBitIsBoolean=true&allowMultiQueries=true&allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai
     hikari:
       connection-timeout: 5000
       idle-timeout: 600000

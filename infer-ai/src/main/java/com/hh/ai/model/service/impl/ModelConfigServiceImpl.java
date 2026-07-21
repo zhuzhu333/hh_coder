@@ -17,10 +17,9 @@
 package com.hh.ai.model.service.impl;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.hh.ai.framework.context.UserContext;
 import com.hh.ai.framework.exception.ClientException;
+import com.hh.ai.model.config.DynamicModelFactory;
 import com.hh.ai.model.controller.request.ModelConfigCreateRequest;
 import com.hh.ai.model.controller.request.ModelConfigTestRequest;
 import com.hh.ai.model.controller.request.ModelConfigUpdateRequest;
@@ -28,30 +27,23 @@ import com.hh.ai.model.controller.vo.ModelConfigVO;
 import com.hh.ai.model.dao.entity.ModelConfigDO;
 import com.hh.ai.model.dao.mapper.ModelConfigMapper;
 import com.hh.ai.model.service.ModelConfigService;
+import io.agentscope.core.ReActAgent;
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.UserMessage;
 import lombok.RequiredArgsConstructor;
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.Response;
-import okhttp3.ResponseBody;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ModelConfigServiceImpl implements ModelConfigService {
 
-    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
-    private static final OkHttpClient HTTP_CLIENT = new OkHttpClient.Builder()
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .build();
-
     private final ModelConfigMapper modelConfigMapper;
+    private final DynamicModelFactory modelFactory;
 
     @Override
     public List<ModelConfigVO> listByUser() {
@@ -130,25 +122,54 @@ public class ModelConfigServiceImpl implements ModelConfigService {
         if (request == null) {
             throw new ClientException("Request cannot be empty");
         }
-        String endpointUrl = requireText(request.getEndpointUrl(), "Endpoint URL cannot be empty");
-        String apiKey = requireText(request.getApiKey(), "API Key cannot be empty");
-        String url = endpointUrl.replaceAll("/+$", "") + "/v1/models";
+        ModelConfigDO config = loadCurrentUserTestRecord(request);
+        try {
+            ReActAgent agent =
+                    ReActAgent.builder()
+                            .name("ModelStringDemo")
+                            .sysPrompt("You are a concise assistant. Reply in one sentence.")
+                            .model(modelFactory.createChatModel(config))
+                            .maxIters(1)
+                            .build();
 
-        Request httpRequest = new Request.Builder()
-                .url(url)
-                .get()
-                .header("Authorization", "Bearer " + apiKey)
-                .build();
-        try (Response response = HTTP_CLIENT.newCall(httpRequest).execute()) {
-            ResponseBody responseBody = response.body();
-            String body = responseBody == null ? "" : responseBody.string();
-            if (!response.isSuccessful()) {
-                throw new ClientException("Connectivity test failed: HTTP " + response.code() + " " + body);
+            Msg response = agent.call(List.of(new UserMessage("What is 2 + 2?"))).block();
+            String content = response == null ? null : trimToNull(response.getTextContent());
+            if (content == null) {
+                throw new ClientException("Connectivity test failed: empty model response");
             }
-            return parseModelIds(body);
-        } catch (IOException ex) {
-            throw new ClientException("Connectivity test failed: " + ex.getMessage());
+            return List.of(content);
+        } catch (ClientException ex) {
+            throw ex;
+        } catch (Exception ex) {
+            String failureMessage = connectivityFailureMessage(config, ex);
+            log.warn(
+                    "Model connectivity test failed. configId={}, provider={}, model={}, apiKey={}, error={}",
+                    config.getId(),
+                    config.getProvider(),
+                    config.getModelName(),
+                    maskApiKey(config.getApiKey()),
+                    failureMessage);
+            throw new ClientException(failureMessage);
         }
+    }
+
+    private ModelConfigDO loadCurrentUserTestRecord(ModelConfigTestRequest request) {
+        if (StringUtils.hasText(request.getId())) {
+            return loadCurrentUserRecord(request.getId());
+        }
+        String endpointUrl = requireText(request.getEndpointUrl(), "Model config id or endpoint URL cannot be empty");
+        String userId = currentUserId();
+        ModelConfigDO record = modelConfigMapper.selectOne(
+                Wrappers.lambdaQuery(ModelConfigDO.class)
+                        .eq(ModelConfigDO::getUserId, userId)
+                        .eq(ModelConfigDO::getEndpointUrl, endpointUrl)
+                        .eq(ModelConfigDO::getDeleted, 0)
+                        .orderByDesc(ModelConfigDO::getUpdateTime)
+                        .last("LIMIT 1"));
+        if (record == null) {
+            throw new ClientException("Model config does not exist");
+        }
+        return record;
     }
 
     private ModelConfigDO loadCurrentUserRecord(String id) {
@@ -174,25 +195,6 @@ public class ModelConfigServiceImpl implements ModelConfigService {
                         .ne(excludeId != null, ModelConfigDO::getId, excludeId));
         if (existing != null) {
             throw new ClientException("Model config name already exists");
-        }
-    }
-
-    private List<String> parseModelIds(String body) {
-        try {
-            JsonNode dataNode = OBJECT_MAPPER.readTree(body).path("data");
-            if (!dataNode.isArray()) {
-                throw new ClientException("Connectivity test failed: response data is not an array");
-            }
-            List<String> result = new ArrayList<>();
-            for (JsonNode item : dataNode) {
-                String id = trimToNull(item.path("id").asText(null));
-                if (id != null) {
-                    result.add(id);
-                }
-            }
-            return result;
-        } catch (IOException ex) {
-            throw new ClientException("Connectivity test failed: invalid JSON response");
         }
     }
 
@@ -222,5 +224,32 @@ public class ModelConfigServiceImpl implements ModelConfigService {
 
     private String trimToNull(String value) {
         return StringUtils.hasText(value) ? value.trim() : null;
+    }
+
+    private String connectivityFailureMessage(ModelConfigDO config, Exception ex) {
+        String message = ex.getMessage();
+        if (message != null && message.contains("status 404")) {
+            return "Connectivity test failed: endpoint URL is not a valid model API endpoint ("
+                    + config.getEndpointUrl() + ")";
+        }
+        return "Connectivity test failed: " + abbreviate(message, 200);
+    }
+
+    private String maskApiKey(String apiKey) {
+        if (!StringUtils.hasText(apiKey)) {
+            return "";
+        }
+        String value = apiKey.trim();
+        if (value.length() <= 8) {
+            return "****";
+        }
+        return value.substring(0, 4) + "****" + value.substring(value.length() - 4);
+    }
+
+    private String abbreviate(String value, int maxLength) {
+        if (value == null || value.length() <= maxLength) {
+            return value;
+        }
+        return value.substring(0, maxLength) + "...";
     }
 }

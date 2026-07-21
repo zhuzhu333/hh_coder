@@ -3,8 +3,12 @@
   <component name="Encoding">
     <file url="file://$PROJECT_DIR$/bootstrap/src/main/java" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/bootstrap/src/main/resources" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/framework/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/framework/src/main/resources" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/frontend/src/main/java" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/frontend/src/main/resources" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/infer-ai/src/main/java" charset="UTF-8" />
+    <file url="file://$PROJECT_DIR$/infer-ai/src/main/resources" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/src/main/java" charset="UTF-8" />
     <file url="file://$PROJECT_DIR$/src/main/resources" charset="UTF-8" />
   </component>
