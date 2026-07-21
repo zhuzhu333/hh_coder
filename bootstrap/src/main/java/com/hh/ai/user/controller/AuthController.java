@@ -22,6 +22,7 @@ import com.hh.ai.framework.web.Results;
 import com.hh.ai.user.controller.request.LoginRequest;
 import com.hh.ai.user.controller.request.UserCreateRequest;
 import com.hh.ai.user.controller.vo.LoginVO;
+import com.hh.ai.user.enums.UserRole;
 import com.hh.ai.user.service.AuthService;
 import com.hh.ai.user.service.UserService;
 import lombok.RequiredArgsConstructor;
@@ -62,6 +63,9 @@ public class AuthController {
      */
     @PostMapping("/auth/register")
     public Result<String> register(@RequestBody UserCreateRequest requestParam) {
+        if (requestParam != null) {
+            requestParam.setRole(UserRole.USER.getCode());
+        }
         return Results.success(userService.create(requestParam));
     }
 }

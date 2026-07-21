@@ -3,7 +3,7 @@ Task 1: complete (commits 37a2b76..c4517b9, review clean with plan deviation not
 Task 2: complete (commits c4517b9..e808319, review: spec-compliant; 38 files spotless noise inherited from Task 1)
 Task 3: complete (commits e808319..787c010, review clean: spec-compliant, 3 deps added correctly)
 Task 4: complete (commits 787c010..3365991, review: spec-compliant, 6 files created correctly)
-Task 7: complete (commit 3365991..062f6fa, auth/register endpoint added)
+Task 7: complete (commits 3365991..062f6fa plus hardening pending, auth/register endpoint added; public registration forced to user role)
 Task 5: complete (commit 63b7bad, ModelConfigService added; DTO/VO reused from infer-ai to avoid reverse module dependency; Jackson added for structured /v1/models parsing)
 Task 6: complete (commit f06e934, ModelConfigController added; HhApplication MapperScan includes model mapper)
 Task 8: complete (commit a1be196, Vite React TypeScript frontend scaffolded; React pinned to 18; proxy configured)
