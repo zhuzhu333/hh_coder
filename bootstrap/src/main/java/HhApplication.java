@@ -28,7 +28,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @EnableScheduling
 @EnableLogRecord(tenant = "hh_coder", proxyTargetClass = true)
 @MapperScan(basePackages = {
-        "com.hh.ai.user.dao.mapper"
+        "com.hh.ai.user.dao.mapper",
+        "com.hh.ai.model.dao.mapper"
 })
 public class HhApplication {
 
