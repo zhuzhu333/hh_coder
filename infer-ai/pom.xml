@@ -29,14 +29,12 @@
 
         <!-- AgentScope 依赖（预留） -->
         <dependency>
-            <groupId>io.github.agentscope4j</groupId>
+            <groupId>io.agentscope</groupId>
             <artifactId>agentscope-harness</artifactId>
-            <version>0.1.2</version>
         </dependency>
         <dependency>
-            <groupId>io.github.agentscope4j</groupId>
+            <groupId>io.agentscope</groupId>
             <artifactId>agentscope-extensions-model-openai</artifactId>
-            <version>0.1.2</version>
         </dependency>
 
         <!-- HTTP 客户端（连通性测试用） -->
