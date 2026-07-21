@@ -12,5 +12,5 @@ Task 10: complete (commit aa8bd05, auth/user/model-config APIs and UI primitives
 Task 11: complete (commit e6cba9d, login/register pages added)
 Task 12: complete (commit 431d4d3, console layout and placeholder pages added)
 Task 13: complete (commit a1d3fef, model config management page added; test modal asks for transient API key)
-Task 14: complete (commits 621b33d..pending, frontend entry wired to router; router guards split to keep lint clean; npm run lint/build passed)
+Task 14: complete (commits 621b33d..3572594, frontend entry wired to router; router guards split to keep lint clean; npm run lint/build passed)
 Task 15: partial (frontend lint/build passed; backend/e2e not run because mvn is not installed and current java is 1.8 while project requires Java 21)
