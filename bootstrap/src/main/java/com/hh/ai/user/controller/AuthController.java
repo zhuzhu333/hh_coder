@@ -20,8 +20,10 @@ package com.hh.ai.user.controller;
 import com.hh.ai.framework.convention.Result;
 import com.hh.ai.framework.web.Results;
 import com.hh.ai.user.controller.request.LoginRequest;
+import com.hh.ai.user.controller.request.UserCreateRequest;
 import com.hh.ai.user.controller.vo.LoginVO;
 import com.hh.ai.user.service.AuthService;
+import com.hh.ai.user.service.UserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -36,6 +38,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
+    private final UserService userService;
 
     /**
      * 用户登录接口
@@ -52,5 +55,13 @@ public class AuthController {
     public Result<Void> logout() {
         authService.logout();
         return Results.success();
+    }
+
+    /**
+     * 用户注册接口，公开访问，无需登录
+     */
+    @PostMapping("/auth/register")
+    public Result<String> register(@RequestBody UserCreateRequest requestParam) {
+        return Results.success(userService.create(requestParam));
     }
 }
