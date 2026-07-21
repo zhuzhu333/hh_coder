@@ -1,28 +1,11 @@
 import { createBrowserRouter, Navigate } from 'react-router-dom';
-import type { ReactNode } from 'react';
 import ChatPage from '../pages/chat';
 import ConsoleLayout from '../pages/console';
 import EmployeesPage from '../pages/employees';
 import LoginPage from '../pages/login';
 import ModelsPage from '../pages/models';
 import RegisterPage from '../pages/register';
-import { useAuthStore } from '../store/auth';
-
-function RequireAuth({ children }: { children: ReactNode }) {
-  const isLoggedIn = useAuthStore((state) => state.isLoggedIn());
-  if (!isLoggedIn) {
-    return <Navigate to="/login" replace />;
-  }
-  return <>{children}</>;
-}
-
-function GuestOnly({ children }: { children: ReactNode }) {
-  const isLoggedIn = useAuthStore((state) => state.isLoggedIn());
-  if (isLoggedIn) {
-    return <Navigate to="/console/models" replace />;
-  }
-  return <>{children}</>;
-}
+import { GuestOnly, RequireAuth } from './guards';
 
 export const router = createBrowserRouter([
   {
