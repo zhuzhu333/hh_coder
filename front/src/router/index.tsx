@@ -36,6 +36,7 @@ export const router = createBrowserRouter([
       { path: 'models', element: <ModelsPage /> },
       { path: 'employees', element: <EmployeesPage /> },
       { path: 'chat', element: <ChatPage /> },
+      { path: 'chat/:roomId', element: <ChatPage /> },
     ],
   },
   {
