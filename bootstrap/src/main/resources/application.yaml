@@ -33,4 +33,10 @@ spring:
       password: Ceat@2019
       database: 19
 
+hh:
+  skill:
+    base-dir: E:/demo/java/hh_coder/testskill
+  workspace:
+    base-dir: E:/demo/java/hh_coder/workspace
+
 

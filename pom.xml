@@ -29,6 +29,7 @@
         <bizlog-sdk.version>3.0.6</bizlog-sdk.version>
         <agentscope.version>2.0.0</agentscope.version>
         <spotless-maven-plugin.version>2.22.1</spotless-maven-plugin.version>
+        <argLine></argLine>
     </properties>
 
     <dependencyManagement>
