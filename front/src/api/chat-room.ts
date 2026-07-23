@@ -14,6 +14,7 @@ export interface ChatMessageVO {
   senderType: 'USER' | 'AGENT' | 'SYSTEM';
   senderId: string;
   senderName?: string;
+  senderAvatar?: string;
   content?: string;
   toolEvents?: string;
   createTime?: string;
@@ -41,6 +42,10 @@ export async function listMessages(roomId: string) {
 export async function sendMessage(roomId: string, content: string, agentIds: string[]) {
   const res = await client.post(`/chat-rooms/${roomId}/messages`, { content, agentIds });
   return res.data.data as string;
+}
+
+export async function clearMessages(roomId: string) {
+  await client.delete(`/chat-rooms/${roomId}/messages`);
 }
 
 export async function interruptAgent(roomId: string, agentId: string, message: string) {

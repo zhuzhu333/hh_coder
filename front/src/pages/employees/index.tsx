@@ -19,6 +19,7 @@ import { Modal } from '../../components/ui/Modal';
 type AgentForm = {
   name: string;
   description: string;
+  avatarUrl: string;
   sysPrompt: string;
   modelConfigId: string;
   skillPath: string;
@@ -28,6 +29,7 @@ type AgentForm = {
 const EMPTY_FORM: AgentForm = {
   name: '',
   description: '',
+  avatarUrl: '',
   sysPrompt: '',
   modelConfigId: '',
   skillPath: '',
@@ -65,6 +67,7 @@ export default function EmployeesPage() {
     setForm({
       name: agent.name,
       description: agent.description ?? '',
+      avatarUrl: agent.avatarUrl ?? '',
       sysPrompt: agent.sysPrompt ?? '',
       modelConfigId: agent.modelConfigId,
       skillPath: agent.skillPath ?? '',
@@ -80,6 +83,7 @@ export default function EmployeesPage() {
     const payload: AgentPayload = {
       name: form.name.trim(),
       description: form.description.trim(),
+      avatarUrl: form.avatarUrl.trim(),
       sysPrompt: form.sysPrompt.trim(),
       modelConfigId: form.modelConfigId,
       skillPath: form.skillPath,
@@ -124,7 +128,8 @@ export default function EmployeesPage() {
           {agents.map((agent) => (
             <Card key={agent.id}>
               <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-                <div style={{ minWidth: 0 }}>
+                <AgentAvatar name={agent.name} avatarUrl={agent.avatarUrl} />
+                <div style={{ minWidth: 0, flex: 1 }}>
                   <h2 style={{ fontSize: 16, fontWeight: 600, wordBreak: 'break-word' }}>{agent.name}</h2>
                   <p style={{ marginTop: 6, minHeight: 40, color: 'var(--color-text-secondary)', fontSize: 13 }}>
                     {agent.description || '无描述'}
@@ -155,6 +160,11 @@ export default function EmployeesPage() {
             label="描述"
             value={form.description}
             onChange={(event) => setForm({ ...form, description: event.target.value })}
+          />
+          <Input
+            label="头像 URL"
+            value={form.avatarUrl}
+            onChange={(event) => setForm({ ...form, avatarUrl: event.target.value })}
           />
           <TextArea
             label="系统提示词"
@@ -190,6 +200,43 @@ export default function EmployeesPage() {
           </div>
         </div>
       </Modal>
+    </div>
+  );
+}
+
+function AgentAvatar({ name, avatarUrl }: { name: string; avatarUrl?: string }) {
+  const initial = name.trim().charAt(0).toUpperCase() || '?';
+  return avatarUrl ? (
+    <img
+      src={avatarUrl}
+      alt={name}
+      style={{
+        width: 42,
+        height: 42,
+        borderRadius: '50%',
+        objectFit: 'cover',
+        border: '1px solid var(--color-border)',
+        flexShrink: 0,
+      }}
+    />
+  ) : (
+    <div
+      style={{
+        width: 42,
+        height: 42,
+        borderRadius: '50%',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        border: '1px solid var(--color-border)',
+        background: 'var(--color-surface)',
+        color: 'var(--color-text-secondary)',
+        fontSize: 16,
+        fontWeight: 600,
+        flexShrink: 0,
+      }}
+    >
+      {initial}
     </div>
   );
 }

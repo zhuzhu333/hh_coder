@@ -1,4 +1,4 @@
-import { Send } from 'lucide-react';
+import { Send, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { AgentVO } from '../../api/agent';
 import type { ChatMessageVO, ChatRoomVO } from '../../api/chat-room';
@@ -12,10 +12,11 @@ interface ChatViewProps {
   messages: ChatMessageVO[];
   streaming: Record<string, string>;
   onSend(content: string, agentIds: string[]): Promise<void>;
+  onClearMessages(): Promise<void>;
   onInterrupt(agentId: string, message: string): Promise<void>;
 }
 
-export default function ChatView({ room, agents, messages, streaming, onSend, onInterrupt }: ChatViewProps) {
+export default function ChatView({ room, agents, messages, streaming, onSend, onClearMessages, onInterrupt }: ChatViewProps) {
   const [content, setContent] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const invitedAgents = useMemo(
@@ -42,8 +43,12 @@ export default function ChatView({ room, agents, messages, streaming, onSend, on
 
   return (
     <main style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-      <header style={{ paddingBottom: 12, borderBottom: '1px solid var(--color-border)' }}>
+      <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, paddingBottom: 12, borderBottom: '1px solid var(--color-border)' }}>
         <h1 style={{ fontSize: 18, fontWeight: 600 }}>{room.title}</h1>
+        <Button variant="secondary" size="sm" onClick={onClearMessages}>
+          <Trash2 size={15} />
+          清空
+        </Button>
       </header>
       <section style={{ flex: 1, overflow: 'auto', padding: '16px 0' }}>
         {messages.map((message) => (
@@ -60,6 +65,7 @@ export default function ChatView({ room, agents, messages, streaming, onSend, on
                 senderType: 'AGENT',
                 senderId: agentId,
                 senderName: agent?.name ?? agentId,
+                senderAvatar: agent?.avatarUrl,
                 content: text,
               }}
             />

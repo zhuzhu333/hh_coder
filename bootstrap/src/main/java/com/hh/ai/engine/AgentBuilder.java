@@ -36,6 +36,13 @@ import java.nio.file.Path;
 @RequiredArgsConstructor
 public class AgentBuilder {
 
+    private static final String EXECUTION_CONSTRAINT_PROMPT = """
+            Execution constraints:
+            - Save every generated artifact under the output/ directory for this room workspace.
+            - Do not write generated artifacts to sessions/, agents/, or the workspace root.
+            - Use clear, descriptive filenames for reports, plans, Markdown, JSON, or code files.
+            """;
+
     private final ModelConfigMapper modelConfigMapper;
     private final DynamicModelFactory dynamicModelFactory;
     private final SkillCenterProperties skillCenterProperties;
@@ -46,6 +53,7 @@ public class AgentBuilder {
         Path workspacePath = workspaceProperties.roomPath(agent.getUserId(), roomId);
         try {
             Files.createDirectories(workspacePath);
+            Files.createDirectories(workspacePath.resolve(agent.getUserId()).resolve("output"));
         } catch (IOException ex) {
             throw new ClientException("Failed to create workspace directory");
         }
@@ -54,11 +62,18 @@ public class AgentBuilder {
                 .agentId(agent.getId())
                 .name(agent.getName())
                 .description(agent.getDescription())
-                .sysPrompt(agent.getSysPrompt())
+                .sysPrompt(mergePrompt(EXECUTION_CONSTRAINT_PROMPT, agent.getSysPrompt()))
                 .model(dynamicModelFactory.createChatModel(modelConfig))
                 .workspace(workspacePath)
                 .projectGlobalSkillsDir(skillCenterProperties.basePath())
                 .build();
+    }
+
+    private String mergePrompt(String executionConstraints, String userPrompt) {
+        if (userPrompt == null || userPrompt.isBlank()) {
+            return executionConstraints.trim();
+        }
+        return executionConstraints.trim() + "\n\n" + userPrompt.trim();
     }
 
     private ModelConfigDO loadModelConfig(AgentDO agent) {

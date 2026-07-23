@@ -28,6 +28,7 @@ import io.agentscope.core.event.ToolResultEndEvent;
 import io.agentscope.core.event.ToolResultTextDeltaEvent;
 import org.springframework.stereotype.Component;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 @Component
@@ -35,53 +36,65 @@ public class SseAdapter {
 
     public GraphNodeResponse toResponse(AgentDO agent, AgentEvent event) {
         if (event instanceof AgentStartEvent startEvent) {
-            return response(agent, "agent_start", Map.of(
+            return response(agent, "agent_start", payload(
                     "replyId", startEvent.getReplyId(),
                     "sessionId", startEvent.getSessionId(),
                     "role", startEvent.getRole()));
         }
         if (event instanceof TextBlockDeltaEvent deltaEvent) {
-            return response(agent, "text_delta", Map.of(
+            return response(agent, "text_delta", payload(
                     "text", deltaEvent.getDelta(),
                     "replyId", deltaEvent.getReplyId(),
                     "blockId", deltaEvent.getBlockId()));
         }
         if (event instanceof ToolCallStartEvent toolEvent) {
-            return response(agent, "tool_use", Map.of(
+            return response(agent, "tool_use", payload(
                     "replyId", toolEvent.getReplyId(),
                     "toolCallId", toolEvent.getToolCallId(),
                     "toolName", toolEvent.getToolCallName()));
         }
         if (event instanceof ToolCallDeltaEvent toolEvent) {
-            return response(agent, "tool_use", Map.of(
+            return response(agent, "tool_use", payload(
                     "replyId", toolEvent.getReplyId(),
                     "toolCallId", toolEvent.getToolCallId(),
                     "toolName", toolEvent.getToolCallName(),
                     "delta", toolEvent.getDelta()));
         }
         if (event instanceof ToolResultTextDeltaEvent resultEvent) {
-            return response(agent, "tool_result", Map.of(
+            return response(agent, "tool_result", payload(
                     "replyId", resultEvent.getReplyId(),
                     "toolCallId", resultEvent.getToolCallId(),
                     "toolName", resultEvent.getToolCallName(),
                     "delta", resultEvent.getDelta()));
         }
         if (event instanceof ToolResultEndEvent resultEvent) {
-            return response(agent, "tool_result", Map.of(
+            return response(agent, "tool_result", payload(
                     "replyId", resultEvent.getReplyId(),
                     "toolCallId", resultEvent.getToolCallId(),
                     "toolName", resultEvent.getToolCallName(),
-                    "state", resultEvent.getState().name()));
+                    "state", enumName(resultEvent.getState())));
         }
         if (event instanceof AgentEndEvent endEvent) {
-            return response(agent, "agent_end", Map.of("replyId", endEvent.getReplyId()));
+            return response(agent, "agent_end", payload("replyId", endEvent.getReplyId()));
         }
-        return response(agent, "event", Map.of(
+        return response(agent, "event", payload(
                 "eventClass", event.getClass().getSimpleName(),
                 "eventId", event.getId()));
     }
 
     private GraphNodeResponse response(AgentDO agent, String type, Object payload) {
         return new GraphNodeResponse(type, agent.getId(), agent.getName(), payload);
+    }
+
+    private Map<String, Object> payload(Object... entries) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        for (int i = 0; i < entries.length; i += 2) {
+            payload.put((String) entries[i], entries[i + 1]);
+        }
+        return payload;
+    }
+
+    private String enumName(Enum<?> value) {
+        return value == null ? null : value.name();
     }
 }

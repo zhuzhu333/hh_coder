@@ -19,6 +19,7 @@ package com.hh.ai.chat.service.impl;
 import com.hh.ai.agent.dao.entity.AgentDO;
 import com.hh.ai.agent.service.AgentService;
 import com.hh.ai.chat.controller.request.ChatSendRequest;
+import com.hh.ai.chat.dao.entity.ChatMessageDO;
 import com.hh.ai.chat.dao.entity.ChatRoomDO;
 import com.hh.ai.chat.dao.mapper.ChatMessageMapper;
 import com.hh.ai.chat.dao.mapper.ChatRoomMapper;
@@ -32,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -72,5 +74,66 @@ class ChatRoomServiceImplTest {
 
         verify(agentEngine).executeStream(eq("room-1"), eq(planner), eq("@Planner help plan Tokyo"));
         verify(agentEngine, never()).executeStream(eq("room-1"), eq(researcher), any());
+    }
+
+    @Test
+    void listMessagesIncludesAgentDisplayNameAndAvatar() {
+        UserContext.set(LoginUser.builder().userId("user-1").username("alice").role("user").avatar("https://example.com/user.png").build());
+        ChatRoomMapper roomMapper = mock(ChatRoomMapper.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        AgentService agentService = mock(AgentService.class);
+        AgentEngine agentEngine = mock(AgentEngine.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        when(roomMapper.selectOne(any())).thenReturn(ChatRoomDO.builder()
+                .id("room-1")
+                .ownerId("user-1")
+                .title("Tokyo")
+                .agentIds("[\"agent-1\"]")
+                .deleted(0)
+                .build());
+        when(messageMapper.selectList(any())).thenReturn(List.of(
+                ChatMessageDO.builder().id("msg-1").roomId("room-1").senderType("USER").senderId("user-1").content("hi").build(),
+                ChatMessageDO.builder().id("msg-2").roomId("room-1").senderType("AGENT").senderId("agent-1").content("hello").build()));
+        when(agentService.listOwnedByIds(List.of("agent-1"))).thenReturn(List.of(AgentDO.builder()
+                .id("agent-1")
+                .name("Planner")
+                .avatarUrl("https://example.com/planner.png")
+                .build()));
+        ChatRoomServiceImpl service =
+                new ChatRoomServiceImpl(roomMapper, messageMapper, agentService, agentEngine, roomSseHub);
+
+        var messages = service.listMessages("room-1");
+
+        assertThat(messages).hasSize(2);
+        assertThat(messages.get(0).getSenderName()).isEqualTo("alice");
+        assertThat(messages.get(0).getSenderAvatar()).isEqualTo("https://example.com/user.png");
+        assertThat(messages.get(1).getSenderName()).isEqualTo("Planner");
+        assertThat(messages.get(1).getSenderAvatar()).isEqualTo("https://example.com/planner.png");
+    }
+
+    @Test
+    void clearMessagesDeletesMessagesInOwnedRoom() {
+        UserContext.set(LoginUser.builder().userId("user-1").username("alice").role("user").build());
+        ChatRoomMapper roomMapper = mock(ChatRoomMapper.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        AgentService agentService = mock(AgentService.class);
+        AgentEngine agentEngine = mock(AgentEngine.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        when(roomMapper.selectOne(any())).thenReturn(ChatRoomDO.builder()
+                .id("room-1")
+                .ownerId("user-1")
+                .title("Tokyo")
+                .agentIds("[\"agent-1\"]")
+                .deleted(0)
+                .build());
+        AgentDO agent = AgentDO.builder().id("agent-1").name("Planner").userId("user-1").build();
+        when(agentService.listOwnedByIds(List.of("agent-1"))).thenReturn(List.of(agent));
+        ChatRoomServiceImpl service =
+                new ChatRoomServiceImpl(roomMapper, messageMapper, agentService, agentEngine, roomSseHub);
+
+        service.clearMessages("room-1");
+
+        verify(messageMapper).delete(any());
+        verify(agentEngine).clearSessions("room-1", List.of(agent));
     }
 }

@@ -35,6 +35,8 @@ public class ChatMessageVO {
 
     private String senderName;
 
+    private String senderAvatar;
+
     private String content;
 
     private String toolEvents;

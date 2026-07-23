@@ -21,6 +21,7 @@ import com.hh.ai.framework.errorcode.BaseErrorCode;
 import com.hh.ai.framework.exception.AbstractException;
 import com.hh.ai.framework.web.Results;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.catalina.connector.ClientAbortException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -52,10 +53,25 @@ public class GlobalExceptionHandler {
      * @return 包含通用系统错误码的标准响应
      */
     @ExceptionHandler(Exception.class)
-    public Result<Void> handleException(Exception ex) {
+    public Object handleException(Exception ex) {
+        if (isClientAbort(ex)) {
+            log.debug("Client aborted request: {}", ex.getMessage());
+            return null;
+        }
         log.error("Unexpected error", ex);
         return new Result<Void>()
                 .setCode(BaseErrorCode.SERVICE_ERROR.code())
                 .setMessage(BaseErrorCode.SERVICE_ERROR.message());
+    }
+
+    private boolean isClientAbort(Throwable throwable) {
+        Throwable current = throwable;
+        while (current != null) {
+            if (current instanceof ClientAbortException) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 }

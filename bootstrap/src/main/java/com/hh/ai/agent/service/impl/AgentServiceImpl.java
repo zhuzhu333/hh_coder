@@ -71,6 +71,7 @@ public class AgentServiceImpl implements AgentService {
                 .userId(userId)
                 .name(name)
                 .description(trimToNull(request.getDescription()))
+                .avatarUrl(trimToNull(request.getAvatarUrl()))
                 .sysPrompt(trimToNull(request.getSysPrompt()))
                 .modelConfigId(modelConfigId)
                 .skillPath(trimToNull(request.getSkillPath()))
@@ -93,6 +94,9 @@ public class AgentServiceImpl implements AgentService {
         }
         if (request.getDescription() != null) {
             record.setDescription(trimToNull(request.getDescription()));
+        }
+        if (request.getAvatarUrl() != null) {
+            record.setAvatarUrl(trimToNull(request.getAvatarUrl()));
         }
         if (request.getSysPrompt() != null) {
             record.setSysPrompt(trimToNull(request.getSysPrompt()));
@@ -149,6 +153,7 @@ public class AgentServiceImpl implements AgentService {
                 .id(record.getId())
                 .name(record.getName())
                 .description(record.getDescription())
+                .avatarUrl(record.getAvatarUrl())
                 .sysPrompt(record.getSysPrompt())
                 .modelConfigId(record.getModelConfigId())
                 .skillPath(record.getSkillPath())

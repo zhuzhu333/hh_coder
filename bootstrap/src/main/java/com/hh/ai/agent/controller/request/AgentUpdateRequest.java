@@ -25,6 +25,8 @@ public class AgentUpdateRequest {
 
     private String description;
 
+    private String avatarUrl;
+
     private String sysPrompt;
 
     private String modelConfigId;

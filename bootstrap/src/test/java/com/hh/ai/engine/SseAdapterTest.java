@@ -17,6 +17,7 @@
 package com.hh.ai.engine;
 
 import com.hh.ai.agent.dao.entity.AgentDO;
+import io.agentscope.core.event.AgentStartEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import org.junit.jupiter.api.Test;
 
@@ -39,5 +40,21 @@ class SseAdapterTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> payload = (Map<String, Object>) response.payload();
         assertThat(payload).containsEntry("text", "hello");
+    }
+
+    @Test
+    void mapsNullableAgentScopeEventFieldsWithoutBreakingStream() {
+        AgentDO agent = AgentDO.builder().id("agent-1").name("World Guide").build();
+        AgentStartEvent event = new AgentStartEvent("session-1", null, "World Guide");
+
+        var response = new SseAdapter().toResponse(agent, event);
+
+        assertThat(response.type()).isEqualTo("agent_start");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> payload = (Map<String, Object>) response.payload();
+        assertThat(payload)
+                .containsEntry("sessionId", "session-1")
+                .containsEntry("replyId", null)
+                .containsEntry("role", "assistant");
     }
 }

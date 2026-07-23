@@ -45,6 +45,9 @@ import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -99,11 +102,14 @@ public class ChatRoomServiceImpl implements ChatRoomService {
     @Override
     public List<ChatMessageVO> listMessages(String roomId) {
         ChatRoomDO room = loadOwnedRoom(roomId);
+        Map<String, AgentDO> agentMap = agentService.listOwnedByIds(readAgentIds(room.getAgentIds()))
+                .stream()
+                .collect(Collectors.toMap(AgentDO::getId, Function.identity(), (left, right) -> left));
         return chatMessageMapper.selectList(Wrappers.lambdaQuery(ChatMessageDO.class)
                         .eq(ChatMessageDO::getRoomId, room.getId())
                         .orderByAsc(ChatMessageDO::getCreateTime))
                 .stream()
-                .map(this::toMessageVO)
+                .map(record -> toMessageVO(record, agentMap))
                 .toList();
     }
 
@@ -126,6 +132,15 @@ public class ChatRoomServiceImpl implements ChatRoomService {
         List<AgentDO> targetAgents = resolveTargets(content, request.getAgentIds(), invitedAgents);
         targetAgents.forEach(agent -> agentEngine.executeStream(room.getId(), agent, content));
         return message.getId();
+    }
+
+    @Override
+    public void clearMessages(String roomId) {
+        ChatRoomDO room = loadOwnedRoom(roomId);
+        List<AgentDO> roomAgents = agentService.listOwnedByIds(readAgentIds(room.getAgentIds()));
+        chatMessageMapper.delete(Wrappers.lambdaQuery(ChatMessageDO.class)
+                .eq(ChatMessageDO::getRoomId, room.getId()));
+        agentEngine.clearSessions(room.getId(), roomAgents);
     }
 
     @Override
@@ -183,13 +198,21 @@ public class ChatRoomServiceImpl implements ChatRoomService {
                 .build();
     }
 
-    private ChatMessageVO toMessageVO(ChatMessageDO record) {
+    private ChatMessageVO toMessageVO(ChatMessageDO record, Map<String, AgentDO> agentMap) {
+        AgentDO agent = "AGENT".equals(record.getSenderType()) ? agentMap.get(record.getSenderId()) : null;
+        String senderName = agent == null ? record.getSenderId() : agent.getName();
+        String senderAvatar = agent == null ? null : agent.getAvatarUrl();
+        if ("USER".equals(record.getSenderType())) {
+            senderName = UserContext.requireUser().getUsername();
+            senderAvatar = UserContext.requireUser().getAvatar();
+        }
         return ChatMessageVO.builder()
                 .id(record.getId())
                 .roomId(record.getRoomId())
                 .senderType(record.getSenderType())
                 .senderId(record.getSenderId())
-                .senderName(record.getSenderId())
+                .senderName(senderName)
+                .senderAvatar(senderAvatar)
                 .content(record.getContent())
                 .toolEvents(record.getToolEvents())
                 .createTime(record.getCreateTime())

@@ -18,8 +18,10 @@ package com.hh.ai.agent.service.impl;
 
 import com.hh.ai.agent.dao.entity.AgentDO;
 import com.hh.ai.agent.dao.mapper.AgentMapper;
+import com.hh.ai.agent.controller.request.AgentCreateRequest;
 import com.hh.ai.framework.context.LoginUser;
 import com.hh.ai.framework.context.UserContext;
+import com.hh.ai.model.dao.entity.ModelConfigDO;
 import com.hh.ai.model.dao.mapper.ModelConfigMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -28,7 +30,10 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentCaptor.forClass;
+import org.mockito.ArgumentCaptor;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AgentServiceImplTest {
@@ -48,6 +53,7 @@ class AgentServiceImplTest {
                         .id("agent-1")
                         .userId("user-1")
                         .name("Planner")
+                        .avatarUrl("https://example.com/planner.png")
                         .modelConfigId("model-1")
                         .skillPath("trip-map-builder")
                         .mcpConfig("{\"mcpServers\":{\"maps\":{},\"search\":{}}}")
@@ -59,8 +65,28 @@ class AgentServiceImplTest {
                 .singleElement()
                 .satisfies(agent -> {
                     assertThat(agent.getId()).isEqualTo("agent-1");
+                    assertThat(agent.getAvatarUrl()).isEqualTo("https://example.com/planner.png");
                     assertThat(agent.getSkillName()).isEqualTo("trip-map-builder");
                     assertThat(agent.getMcpServerCount()).isEqualTo(2);
                 });
+    }
+
+    @Test
+    void createPersistsAvatarUrlWhenConfigured() {
+        UserContext.set(LoginUser.builder().userId("user-1").username("alice").role("user").build());
+        AgentMapper agentMapper = mock(AgentMapper.class);
+        ModelConfigMapper modelConfigMapper = mock(ModelConfigMapper.class);
+        when(modelConfigMapper.selectOne(any())).thenReturn(ModelConfigDO.builder().id("model-1").userId("user-1").build());
+        AgentServiceImpl service = new AgentServiceImpl(agentMapper, modelConfigMapper);
+        AgentCreateRequest request = new AgentCreateRequest();
+        request.setName("Planner");
+        request.setModelConfigId("model-1");
+        request.setAvatarUrl(" https://example.com/planner.png ");
+
+        service.create(request);
+
+        ArgumentCaptor<AgentDO> captor = forClass(AgentDO.class);
+        verify(agentMapper).insert(captor.capture());
+        assertThat(captor.getValue().getAvatarUrl()).isEqualTo("https://example.com/planner.png");
     }
 }

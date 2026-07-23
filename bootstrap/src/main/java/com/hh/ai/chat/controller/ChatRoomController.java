@@ -25,10 +25,13 @@ import com.hh.ai.chat.controller.vo.ChatRoomVO;
 import com.hh.ai.chat.controller.vo.GraphNodeResponse;
 import com.hh.ai.chat.service.ChatRoomService;
 import com.hh.ai.framework.convention.Result;
+import com.hh.ai.framework.exception.AbstractException;
 import com.hh.ai.framework.web.Results;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -37,6 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
 import reactor.core.publisher.Flux;
 
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequiredArgsConstructor
@@ -70,14 +74,33 @@ public class ChatRoomController {
         return Results.success(chatRoomService.send(id, request));
     }
 
-    @GetMapping("/chat-rooms/{id}/stream")
+    @DeleteMapping("/chat-rooms/{id}/messages")
+    public Result<Void> clearMessages(@PathVariable String id) {
+        chatRoomService.clearMessages(id);
+        return Results.success();
+    }
+
+    @GetMapping(value = "/chat-rooms/{id}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<GraphNodeResponse>> stream(@PathVariable String id) {
-        return chatRoomService.stream(id);
+        try {
+            return chatRoomService.stream(id).onErrorResume(ex -> Flux.just(errorEvent(ex)));
+        } catch (Exception ex) {
+            return Flux.just(errorEvent(ex));
+        }
     }
 
     @PostMapping("/chat-rooms/{id}/interrupt")
     public Result<Void> interrupt(@PathVariable String id, @RequestBody ChatInterruptRequest request) {
         chatRoomService.interrupt(id, request);
         return Results.success();
+    }
+
+    private ServerSentEvent<GraphNodeResponse> errorEvent(Throwable ex) {
+        String message = ex instanceof AbstractException abstractException
+                ? abstractException.getErrorMessage()
+                : "SSE stream failed";
+        return ServerSentEvent.builder(new GraphNodeResponse("error", "", "", Map.of("message", message)))
+                .event("error")
+                .build();
     }
 }

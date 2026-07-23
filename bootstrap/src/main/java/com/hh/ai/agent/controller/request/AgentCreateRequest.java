@@ -25,6 +25,8 @@ public class AgentCreateRequest {
 
     private String description;
 
+    private String avatarUrl;
+
     private String sysPrompt;
 
     private String modelConfigId;

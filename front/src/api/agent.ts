@@ -4,6 +4,7 @@ export interface AgentVO {
   id: string;
   name: string;
   description?: string;
+  avatarUrl?: string;
   sysPrompt?: string;
   modelConfigId: string;
   skillPath?: string;
@@ -23,6 +24,7 @@ export interface SkillVO {
 export interface AgentPayload {
   name: string;
   description?: string;
+  avatarUrl?: string;
   sysPrompt?: string;
   modelConfigId: string;
   skillPath?: string;

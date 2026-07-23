@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { listAgents, type AgentVO } from '../../api/agent';
 import {
+  clearMessages,
   createChatRoom,
   interruptAgent,
   listChatRooms,
@@ -96,6 +97,15 @@ export default function ChatPage() {
     await interruptAgent(roomId, agentId, message);
   };
 
+  const handleClearMessages = async () => {
+    if (!roomId || !confirm('确定清空当前聊天室的聊天记录？')) {
+      return;
+    }
+    await clearMessages(roomId);
+    setMessages([]);
+    setStreaming({});
+  };
+
   return (
     <div style={{ display: 'flex', gap: 16, minHeight: 'calc(100vh - 64px)' }}>
       <RoomList
@@ -111,6 +121,7 @@ export default function ChatPage() {
         messages={messages}
         streaming={streaming}
         onSend={handleSend}
+        onClearMessages={handleClearMessages}
         onInterrupt={handleInterrupt}
       />
       <WorkspacePanel roomId={roomId} />
