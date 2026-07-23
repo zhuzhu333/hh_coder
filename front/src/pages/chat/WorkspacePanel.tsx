@@ -174,6 +174,10 @@ const panelStyle: CSSProperties = {
   flexShrink: 0,
   borderLeft: '1px solid var(--color-border)',
   paddingLeft: 12,
+  minHeight: 0,
+  overflow: 'hidden',
+  display: 'flex',
+  flexDirection: 'column',
 };
 
 const emptyStyle: CSSProperties = {
@@ -185,6 +189,8 @@ const treeStyle: CSSProperties = {
   display: 'flex',
   flexDirection: 'column',
   gap: 3,
+  minHeight: 0,
+  overflow: 'auto',
 };
 
 const rowStyle: CSSProperties = {

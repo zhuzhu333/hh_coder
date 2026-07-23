@@ -4,6 +4,7 @@ import { listAgents, type AgentVO } from '../../api/agent';
 import {
   clearMessages,
   createChatRoom,
+  deleteChatRoom,
   interruptAgent,
   listChatRooms,
   listMessages,
@@ -106,14 +107,28 @@ export default function ChatPage() {
     setStreaming({});
   };
 
+  const handleDeleteRoom = async (id: string) => {
+    if (!confirm('确定删除当前聊天室及其全部消息、会话和工作目录吗？')) {
+      return;
+    }
+    await deleteChatRoom(id);
+    setMessages([]);
+    setStreaming({});
+    await fetchRooms();
+    if (roomId === id) {
+      navigate('/console/chat');
+    }
+  };
+
   return (
-    <div style={{ display: 'flex', gap: 16, minHeight: 'calc(100vh - 64px)' }}>
+    <div style={{ display: 'flex', gap: 16, height: 'calc(100vh - 64px)', minHeight: 0, overflow: 'hidden' }}>
       <RoomList
         rooms={rooms}
         currentRoomId={roomId}
         agents={agents}
         onCreate={handleCreate}
         onUpdateAgents={handleUpdateAgents}
+        onDelete={handleDeleteRoom}
       />
       <ChatView
         room={currentRoom}

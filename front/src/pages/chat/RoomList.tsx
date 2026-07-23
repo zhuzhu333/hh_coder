@@ -1,4 +1,4 @@
-import { Plus, Users } from 'lucide-react';
+import { Plus, Trash2, Users } from 'lucide-react';
 import { useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import type { AgentVO } from '../../api/agent';
@@ -13,9 +13,10 @@ interface RoomListProps {
   agents: AgentVO[];
   onCreate(title: string, agentIds: string[]): Promise<void>;
   onUpdateAgents(roomId: string, agentIds: string[]): Promise<void>;
+  onDelete(roomId: string): Promise<void>;
 }
 
-export default function RoomList({ rooms, currentRoomId, agents, onCreate, onUpdateAgents }: RoomListProps) {
+export default function RoomList({ rooms, currentRoomId, agents, onCreate, onUpdateAgents, onDelete }: RoomListProps) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingRoom, setEditingRoom] = useState<ChatRoomVO | null>(null);
   const [title, setTitle] = useState('');
@@ -49,14 +50,25 @@ export default function RoomList({ rooms, currentRoomId, agents, onCreate, onUpd
   };
 
   return (
-    <aside style={{ width: 220, flexShrink: 0, borderRight: '1px solid var(--color-border)', paddingRight: 12 }}>
+    <aside
+      style={{
+        width: 220,
+        flexShrink: 0,
+        borderRight: '1px solid var(--color-border)',
+        paddingRight: 12,
+        minHeight: 0,
+        overflow: 'hidden',
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
         <h2 style={{ fontSize: 15, fontWeight: 600 }}>聊天室</h2>
         <button type="button" title="新建聊天室" onClick={openCreate} style={iconButtonStyle}>
           <Plus size={16} />
         </button>
       </div>
-      <nav style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <nav style={{ display: 'flex', flexDirection: 'column', gap: 4, minHeight: 0, overflow: 'auto' }}>
         {rooms.map((room) => (
           <div key={room.id} style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
             <NavLink
@@ -78,6 +90,9 @@ export default function RoomList({ rooms, currentRoomId, agents, onCreate, onUpd
             </NavLink>
             <button type="button" title="调整 Agent" onClick={() => openAgents(room)} style={smallIconButtonStyle}>
               <Users size={14} />
+            </button>
+            <button type="button" title="删除聊天室" onClick={() => onDelete(room.id)} style={dangerIconButtonStyle}>
+              <Trash2 size={14} />
             </button>
           </div>
         ))}
@@ -122,3 +137,8 @@ const iconButtonStyle = {
 };
 
 const smallIconButtonStyle = { ...iconButtonStyle, width: 28, height: 28 };
+
+const dangerIconButtonStyle = {
+  ...smallIconButtonStyle,
+  color: 'var(--color-danger)',
+};

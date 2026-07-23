@@ -48,6 +48,10 @@ export async function clearMessages(roomId: string) {
   await client.delete(`/chat-rooms/${roomId}/messages`);
 }
 
+export async function deleteChatRoom(roomId: string) {
+  await client.delete(`/chat-rooms/${roomId}`);
+}
+
 export async function interruptAgent(roomId: string, agentId: string, message: string) {
   await client.post(`/chat-rooms/${roomId}/interrupt`, { agentId, message });
 }

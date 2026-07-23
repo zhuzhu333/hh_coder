@@ -35,20 +35,28 @@ import com.hh.ai.chat.dao.mapper.ChatMessageMapper;
 import com.hh.ai.chat.dao.mapper.ChatRoomMapper;
 import com.hh.ai.chat.service.ChatRoomService;
 import com.hh.ai.chat.service.RoomSseHub;
+import com.hh.ai.config.WorkspaceProperties;
 import com.hh.ai.engine.AgentEngine;
 import com.hh.ai.framework.context.UserContext;
 import com.hh.ai.framework.exception.ClientException;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import reactor.core.publisher.Flux;
 
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ChatRoomServiceImpl implements ChatRoomService {
@@ -58,6 +66,7 @@ public class ChatRoomServiceImpl implements ChatRoomService {
     private final AgentService agentService;
     private final AgentEngine agentEngine;
     private final RoomSseHub roomSseHub;
+    private final WorkspaceProperties workspaceProperties;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Override
@@ -140,7 +149,19 @@ public class ChatRoomServiceImpl implements ChatRoomService {
         List<AgentDO> roomAgents = agentService.listOwnedByIds(readAgentIds(room.getAgentIds()));
         chatMessageMapper.delete(Wrappers.lambdaQuery(ChatMessageDO.class)
                 .eq(ChatMessageDO::getRoomId, room.getId()));
-        agentEngine.clearSessions(room.getId(), roomAgents);
+        agentEngine.clearSessions(room.getOwnerId(), room.getId(), roomAgents);
+    }
+
+    @Override
+    public void deleteRoom(String roomId) {
+        ChatRoomDO room = loadOwnedRoom(roomId);
+        List<AgentDO> roomAgents = agentService.listOwnedByIds(readAgentIds(room.getAgentIds()));
+        chatMessageMapper.delete(Wrappers.lambdaQuery(ChatMessageDO.class)
+                .eq(ChatMessageDO::getRoomId, room.getId()));
+        agentEngine.clearSessions(room.getOwnerId(), room.getId(), roomAgents);
+        deleteRoomWorkspace(room);
+        roomSseHub.complete(room.getId());
+        chatRoomMapper.deleteById(room.getId());
     }
 
     @Override
@@ -240,6 +261,37 @@ public class ChatRoomServiceImpl implements ChatRoomService {
 
     private String currentUserId() {
         return UserContext.requireUser().getUserId();
+    }
+
+    private void deleteRoomWorkspace(ChatRoomDO room) {
+        Path basePath = workspaceProperties.basePath();
+        Path roomPath = workspaceProperties.roomPath(room.getOwnerId(), room.getId()).normalize();
+        if (!roomPath.startsWith(basePath)) {
+            log.warn("Skip workspace cleanup outside workspace base. roomId={}", room.getId());
+            return;
+        }
+        deleteDirectoryIfExists(roomPath);
+    }
+
+    private void deleteDirectoryIfExists(Path path) {
+        try {
+            if (!Files.exists(path)) {
+                return;
+            }
+            try (Stream<Path> paths = Files.walk(path)) {
+                paths.sorted(Comparator.reverseOrder()).forEach(this::deletePath);
+            }
+        } catch (IOException ex) {
+            log.warn("Failed to delete chat room workspace. path={}", path, ex);
+        }
+    }
+
+    private void deletePath(Path path) {
+        try {
+            Files.deleteIfExists(path);
+        } catch (IOException ex) {
+            log.warn("Failed to delete chat room workspace path. path={}", path, ex);
+        }
     }
 
     private String requireText(String value, String message) {

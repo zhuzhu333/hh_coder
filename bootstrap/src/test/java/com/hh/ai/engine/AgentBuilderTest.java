@@ -19,10 +19,15 @@ package com.hh.ai.engine;
 import com.hh.ai.agent.dao.entity.AgentDO;
 import com.hh.ai.config.SkillCenterProperties;
 import com.hh.ai.config.WorkspaceProperties;
+import com.hh.ai.config.sandbox.SandboxConfiguration;
+import com.hh.ai.config.sandbox.SandboxProperties;
 import com.hh.ai.model.config.DynamicModelFactory;
 import com.hh.ai.model.dao.entity.ModelConfigDO;
 import com.hh.ai.model.dao.mapper.ModelConfigMapper;
+import io.agentscope.core.state.AgentStateStore;
+import io.agentscope.core.state.JsonFileAgentStateStore;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
+import io.agentscope.harness.agent.filesystem.spec.SandboxFilesystemSpec;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -47,11 +52,16 @@ class AgentBuilderTest {
                 .userId("user-1")
                 .build());
         when(dynamicModelFactory.createChatModel(any())).thenReturn(mock(OpenAIChatModel.class));
+        AgentStateStore stateStore = new JsonFileAgentStateStore();
+        CapturingSandboxConfiguration sandboxConfiguration =
+                new CapturingSandboxConfiguration(new SandboxProperties());
         AgentBuilder builder = new AgentBuilder(
                 modelConfigMapper,
                 dynamicModelFactory,
                 new SkillCenterProperties(tempDir.resolve("skills").toString()),
-                new WorkspaceProperties(tempDir.resolve("workspace").toString()));
+                new WorkspaceProperties(tempDir.resolve("workspace").toString()),
+                sandboxConfiguration,
+                stateStore);
         AgentDO agent = AgentDO.builder()
                 .id("agent-1")
                 .userId("user-1")
@@ -66,7 +76,25 @@ class AgentBuilderTest {
         assertThat(sysPrompt).contains("output/");
         assertThat(sysPrompt).contains("You are a travel planner.");
         assertThat(sysPrompt.indexOf("output/")).isLessThan(sysPrompt.indexOf("You are a travel planner."));
-        assertThat(tempDir.resolve("workspace").resolve("user-1").resolve("room-1").resolve("user-1").resolve("output"))
+        Path outputDirectory = tempDir.resolve("workspace").resolve("user-1").resolve("room-1").resolve("output");
+        assertThat(outputDirectory)
                 .isDirectory();
+        assertThat(sandboxConfiguration.outputPath).isEqualTo(outputDirectory.toAbsolutePath().normalize());
+        assertThat(harnessAgent.getStateStore()).isSameAs(stateStore);
+    }
+
+    private static class CapturingSandboxConfiguration extends SandboxConfiguration {
+
+        private Path outputPath;
+
+        CapturingSandboxConfiguration(SandboxProperties props) {
+            super(props);
+        }
+
+        @Override
+        public SandboxFilesystemSpec dockerFilesystemSpec(Path outputPath) {
+            this.outputPath = outputPath.toAbsolutePath().normalize();
+            return super.dockerFilesystemSpec(outputPath);
+        }
     }
 }

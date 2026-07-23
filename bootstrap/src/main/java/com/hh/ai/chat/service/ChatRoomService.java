@@ -42,6 +42,8 @@ public interface ChatRoomService {
 
     void clearMessages(String roomId);
 
+    void deleteRoom(String roomId);
+
     Flux<ServerSentEvent<GraphNodeResponse>> stream(String roomId);
 
     void interrupt(String roomId, ChatInterruptRequest request);

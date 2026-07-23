@@ -24,12 +24,16 @@ import com.hh.ai.chat.dao.entity.ChatRoomDO;
 import com.hh.ai.chat.dao.mapper.ChatMessageMapper;
 import com.hh.ai.chat.dao.mapper.ChatRoomMapper;
 import com.hh.ai.chat.service.RoomSseHub;
+import com.hh.ai.config.WorkspaceProperties;
 import com.hh.ai.engine.AgentEngine;
 import com.hh.ai.framework.context.LoginUser;
 import com.hh.ai.framework.context.UserContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
@@ -41,6 +45,9 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class ChatRoomServiceImplTest {
+
+    @TempDir
+    Path workspaceRoot;
 
     @AfterEach
     void tearDown() {
@@ -65,8 +72,13 @@ class ChatRoomServiceImplTest {
         AgentDO planner = AgentDO.builder().id("agent-1").name("Planner").userId("user-1").build();
         AgentDO researcher = AgentDO.builder().id("agent-2").name("Researcher").userId("user-1").build();
         when(agentService.listOwnedByIds(List.of("agent-1", "agent-2"))).thenReturn(List.of(planner, researcher));
-        ChatRoomServiceImpl service =
-                new ChatRoomServiceImpl(roomMapper, messageMapper, agentService, agentEngine, roomSseHub);
+        ChatRoomServiceImpl service = new ChatRoomServiceImpl(
+                roomMapper,
+                messageMapper,
+                agentService,
+                agentEngine,
+                roomSseHub,
+                new WorkspaceProperties(workspaceRoot.toString()));
         ChatSendRequest request = new ChatSendRequest();
         request.setContent("@Planner help plan Tokyo");
 
@@ -99,8 +111,13 @@ class ChatRoomServiceImplTest {
                 .name("Planner")
                 .avatarUrl("https://example.com/planner.png")
                 .build()));
-        ChatRoomServiceImpl service =
-                new ChatRoomServiceImpl(roomMapper, messageMapper, agentService, agentEngine, roomSseHub);
+        ChatRoomServiceImpl service = new ChatRoomServiceImpl(
+                roomMapper,
+                messageMapper,
+                agentService,
+                agentEngine,
+                roomSseHub,
+                new WorkspaceProperties(workspaceRoot.toString()));
 
         var messages = service.listMessages("room-1");
 
@@ -128,12 +145,83 @@ class ChatRoomServiceImplTest {
                 .build());
         AgentDO agent = AgentDO.builder().id("agent-1").name("Planner").userId("user-1").build();
         when(agentService.listOwnedByIds(List.of("agent-1"))).thenReturn(List.of(agent));
-        ChatRoomServiceImpl service =
-                new ChatRoomServiceImpl(roomMapper, messageMapper, agentService, agentEngine, roomSseHub);
+        ChatRoomServiceImpl service = new ChatRoomServiceImpl(
+                roomMapper,
+                messageMapper,
+                agentService,
+                agentEngine,
+                roomSseHub,
+                new WorkspaceProperties(workspaceRoot.toString()));
 
         service.clearMessages("room-1");
 
         verify(messageMapper).delete(any());
-        verify(agentEngine).clearSessions("room-1", List.of(agent));
+        verify(agentEngine).clearSessions("user-1", "room-1", List.of(agent));
+    }
+
+    @Test
+    void deleteRoomClearsMessagesSessionsAndWorkspaceBeforeSoftDeletingRoom() throws Exception {
+        UserContext.set(LoginUser.builder().userId("user-1").username("alice").role("user").build());
+        ChatRoomMapper roomMapper = mock(ChatRoomMapper.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        AgentService agentService = mock(AgentService.class);
+        AgentEngine agentEngine = mock(AgentEngine.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        ChatRoomDO room = ChatRoomDO.builder()
+                .id("room-1")
+                .ownerId("user-1")
+                .title("Tokyo")
+                .agentIds("[\"agent-1\"]")
+                .deleted(0)
+                .build();
+        when(roomMapper.selectOne(any())).thenReturn(room);
+        AgentDO agent = AgentDO.builder().id("agent-1").name("Planner").userId("user-1").build();
+        when(agentService.listOwnedByIds(List.of("agent-1"))).thenReturn(List.of(agent));
+        Path roomWorkspace = workspaceRoot.resolve("user-1").resolve("room-1");
+        Files.createDirectories(roomWorkspace);
+        Files.writeString(roomWorkspace.resolve("note.txt"), "hello");
+        ChatRoomServiceImpl service = new ChatRoomServiceImpl(
+                roomMapper,
+                messageMapper,
+                agentService,
+                agentEngine,
+                roomSseHub,
+                new WorkspaceProperties(workspaceRoot.toString()));
+
+        service.deleteRoom("room-1");
+
+        verify(messageMapper).delete(any());
+        verify(agentEngine).clearSessions("user-1", "room-1", List.of(agent));
+        verify(roomMapper).deleteById("room-1");
+        assertThat(roomWorkspace).doesNotExist();
+    }
+
+    @Test
+    void clearMessagesUsesRoomOwnerWhenNoAgentsRemainInRoom() {
+        UserContext.set(LoginUser.builder().userId("user-1").username("alice").role("user").build());
+        ChatRoomMapper roomMapper = mock(ChatRoomMapper.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        AgentService agentService = mock(AgentService.class);
+        AgentEngine agentEngine = mock(AgentEngine.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        when(roomMapper.selectOne(any())).thenReturn(ChatRoomDO.builder()
+                .id("room-1")
+                .ownerId("user-1")
+                .title("Tokyo")
+                .agentIds("[]")
+                .deleted(0)
+                .build());
+        when(agentService.listOwnedByIds(List.of())).thenReturn(List.of());
+        ChatRoomServiceImpl service = new ChatRoomServiceImpl(
+                roomMapper,
+                messageMapper,
+                agentService,
+                agentEngine,
+                roomSseHub,
+                new WorkspaceProperties(workspaceRoot.toString()));
+
+        service.clearMessages("room-1");
+
+        verify(agentEngine).clearSessions("user-1", "room-1", List.of());
     }
 }

@@ -27,6 +27,7 @@ import io.agentscope.core.event.AgentEndEvent;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.message.UserMessage;
+import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.harness.agent.HarnessAgent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -34,23 +35,32 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.Base64;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class AgentEngine {
 
+    private static final Pattern SAFE_FILENAME_PATTERN = Pattern.compile("^[a-zA-Z0-9_\\-.]+$");
+
     private final AgentBuilder agentBuilder;
     private final SseAdapter sseAdapter;
     private final RoomSseHub roomSseHub;
     private final ChatMessageMapper chatMessageMapper;
     private final WorkspaceProperties workspaceProperties;
+    private final AgentStateStore agentStateStore;
     private final Map<String, HarnessAgent> agents = new ConcurrentHashMap<>();
     private final Map<String, String> pendingInterventions = new ConcurrentHashMap<>();
 
@@ -96,12 +106,21 @@ public class AgentEngine {
     }
 
     public void clearSessions(String roomId, List<AgentDO> roomAgents) {
+        String userId = roomAgents == null || roomAgents.isEmpty() ? null : roomAgents.get(0).getUserId();
+        clearSessions(userId, roomId, roomAgents);
+    }
+
+    public void clearSessions(String userId, String roomId, List<AgentDO> roomAgents) {
+        clearConfiguredStateStore(userId, roomId);
         if (roomAgents == null || roomAgents.isEmpty()) {
             return;
         }
         roomAgents.forEach(agent -> {
             String cacheKey = cacheKey(roomId, agent.getId());
-            agents.remove(cacheKey);
+            HarnessAgent remove = agents.remove(cacheKey);
+            if (remove != null) {
+                remove.close();
+            }
             pendingInterventions.remove(cacheKey);
             deleteSessionFiles(roomId, agent);
         });
@@ -125,6 +144,55 @@ public class AgentEngine {
         deleteIfExists(sessionsPath.resolve(roomId + ".jsonl"));
         deleteIfExists(sessionsPath.resolve(roomId + ".log.jsonl"));
         deleteIfExists(sessionsPath.resolve("sessions.json"));
+        deleteWorkspaceStateDirectory(roomId, agent, roomPath);
+        deleteLegacyDefaultStateDirectory(roomId, agent);
+    }
+
+    private void clearConfiguredStateStore(String userId, String roomId) {
+        if (!StringUtils.hasText(userId) || !StringUtils.hasText(roomId)) {
+            return;
+        }
+        try {
+            agentStateStore.delete(userId, roomId);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to clear agent state store. userId={}, roomId={}", userId, roomId, ex);
+        }
+    }
+
+    private void deleteWorkspaceStateDirectory(String roomId, AgentDO agent, Path roomPath) {
+        Path statePath = roomPath
+                .resolve(agent.getUserId())
+                .resolve("agents")
+                .resolve(agent.getName())
+                .resolve("state")
+                .resolve(safeSegment(agent.getUserId()))
+                .resolve(safeSegment(roomId))
+                .normalize();
+        if (!statePath.startsWith(roomPath)) {
+            log.warn("Skip state cleanup outside room workspace. roomId={}, agentId={}", roomId, agent.getId());
+            return;
+        }
+        deleteDirectoryIfExists(statePath);
+    }
+
+    private void deleteLegacyDefaultStateDirectory(String roomId, AgentDO agent) {
+        if (!StringUtils.hasText(agent.getId())) {
+            return;
+        }
+        String override = System.getProperty("agentscope.state.home");
+        Path stateRoot = StringUtils.hasText(override)
+                ? Paths.get(override)
+                : Paths.get(System.getProperty("user.home"), ".agentscope", "state");
+        Path agentStateRoot = stateRoot.resolve(safeSegment(agent.getId())).normalize();
+        Path statePath = agentStateRoot
+                .resolve(safeSegment(agent.getUserId()))
+                .resolve(safeSegment(roomId))
+                .normalize();
+        if (!statePath.startsWith(agentStateRoot)) {
+            log.warn("Skip legacy state cleanup outside agent state root. roomId={}, agentId={}", roomId, agent.getId());
+            return;
+        }
+        deleteDirectoryIfExists(statePath);
     }
 
     private void deleteIfExists(Path path) {
@@ -133,6 +201,29 @@ public class AgentEngine {
         } catch (IOException ex) {
             log.warn("Failed to delete agent session file. path={}", path, ex);
         }
+    }
+
+    private void deleteDirectoryIfExists(Path path) {
+        try {
+            if (!Files.exists(path)) {
+                return;
+            }
+            try (Stream<Path> paths = Files.walk(path)) {
+                paths.sorted(Comparator.reverseOrder()).forEach(this::deleteIfExists);
+            }
+        } catch (IOException ex) {
+            log.warn("Failed to delete agent state directory. path={}", path, ex);
+        }
+    }
+
+    private String safeSegment(String value) {
+        String segment = value == null || value.isBlank() ? "__anon__" : value;
+        if (SAFE_FILENAME_PATTERN.matcher(segment).matches()) {
+            return segment;
+        }
+        return Base64.getUrlEncoder()
+                .withoutPadding()
+                .encodeToString(segment.getBytes(StandardCharsets.UTF_8));
     }
 
     private String consumeIntervention(String cacheKey, String input) {

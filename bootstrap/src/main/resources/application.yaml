@@ -35,8 +35,38 @@ spring:
 
 hh:
   skill:
-    base-dir: E:/demo/java/hh_coder/testskill
+    base-dir: H:\demo\hh_coder\testskill
   workspace:
-    base-dir: E:/demo/java/hh_coder/workspace
+    base-dir: H:\demo\hh_coder\workspace
+
+# =========================================================================
+# 自定义 Sandbox 配置（自己写的 @ConfigurationProperties 读取）
+# =========================================================================
+agentscope:
+  sandbox:
+    # Docker 连接（SSH 隧道的本机端点）
+    docker-host: ${DOCKER_HOST:tcp://localhost:2375}
+
+    # 沙箱容器镜像
+    image: ${SANDBOX_IMAGE:ubuntu:24.04}
+
+    # 容器内工作区路径
+    workspace-root: ${SANDBOX_WORKSPACE_ROOT:/workspace}
+
+    # 容器资源限制
+    memory-mb: ${SANDBOX_MEMORY_MB:512}
+    cpu-count: ${SANDBOX_CPU_COUNT:1.0}
+
+    # 网络模式 —— 设 "bridge" 让容器能联网（pip install 等）
+    network: ${SANDBOX_NETWORK:bridge}
+
+    # 隔离范围：USER / SESSION / AGENT / GLOBAL
+    isolation-scope: ${SANDBOX_ISOLATION_SCOPE:USER}
+
+    # 超时
+    exec-timeout-seconds: ${SANDBOX_EXEC_TIMEOUT:300}
+    start-timeout-seconds: ${SANDBOX_START_TIMEOUT:120}
+  redis:
+    enabled: true
 
 

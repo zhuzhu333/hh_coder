@@ -80,6 +80,12 @@ public class ChatRoomController {
         return Results.success();
     }
 
+    @DeleteMapping("/chat-rooms/{id}")
+    public Result<Void> deleteRoom(@PathVariable String id) {
+        chatRoomService.deleteRoom(id);
+        return Results.success();
+    }
+
     @GetMapping(value = "/chat-rooms/{id}/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public Flux<ServerSentEvent<GraphNodeResponse>> stream(@PathVariable String id) {
         try {

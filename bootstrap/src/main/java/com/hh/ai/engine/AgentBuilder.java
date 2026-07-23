@@ -20,10 +20,12 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.hh.ai.agent.dao.entity.AgentDO;
 import com.hh.ai.config.SkillCenterProperties;
 import com.hh.ai.config.WorkspaceProperties;
+import com.hh.ai.config.sandbox.SandboxConfiguration;
 import com.hh.ai.framework.exception.ClientException;
 import com.hh.ai.model.config.DynamicModelFactory;
 import com.hh.ai.model.dao.entity.ModelConfigDO;
 import com.hh.ai.model.dao.mapper.ModelConfigMapper;
+import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.harness.agent.HarnessAgent;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -47,13 +49,16 @@ public class AgentBuilder {
     private final DynamicModelFactory dynamicModelFactory;
     private final SkillCenterProperties skillCenterProperties;
     private final WorkspaceProperties workspaceProperties;
+    private final SandboxConfiguration sandboxConfiguration;
+    private final AgentStateStore agentStateStore;
 
     public HarnessAgent build(AgentDO agent, String roomId) {
         ModelConfigDO modelConfig = loadModelConfig(agent);
         Path workspacePath = workspaceProperties.roomPath(agent.getUserId(), roomId);
+        Path outputPath = workspacePath.resolve("output");
         try {
             Files.createDirectories(workspacePath);
-            Files.createDirectories(workspacePath.resolve(agent.getUserId()).resolve("output"));
+            Files.createDirectories(outputPath);
         } catch (IOException ex) {
             throw new ClientException("Failed to create workspace directory");
         }
@@ -64,7 +69,9 @@ public class AgentBuilder {
                 .description(agent.getDescription())
                 .sysPrompt(mergePrompt(EXECUTION_CONSTRAINT_PROMPT, agent.getSysPrompt()))
                 .model(dynamicModelFactory.createChatModel(modelConfig))
+                .stateStore(agentStateStore)
                 .workspace(workspacePath)
+                .filesystem(sandboxConfiguration.dockerFilesystemSpec(outputPath))
                 .projectGlobalSkillsDir(skillCenterProperties.basePath())
                 .build();
     }

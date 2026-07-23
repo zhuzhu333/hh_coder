@@ -25,6 +25,7 @@ import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEndEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
 import io.agentscope.core.message.Msg;
+import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.harness.agent.HarnessAgent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -53,6 +54,7 @@ class AgentEngineTest {
         RoomSseHub roomSseHub = mock(RoomSseHub.class);
         ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
         HarnessAgent harnessAgent = mock(HarnessAgent.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
         AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
         when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent);
         when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(Flux.just(
@@ -64,7 +66,8 @@ class AgentEngineTest {
                 new SseAdapter(),
                 roomSseHub,
                 messageMapper,
-                new WorkspaceProperties(workspaceRoot.toString()));
+                new WorkspaceProperties(workspaceRoot.toString()),
+                stateStore);
 
         engine.executeStream("room-1", agent, "hi");
 
@@ -82,6 +85,7 @@ class AgentEngineTest {
         RoomSseHub roomSseHub = mock(RoomSseHub.class);
         ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
         HarnessAgent harnessAgent = mock(HarnessAgent.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
         AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
         when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent);
         when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(Flux.just(new AgentEndEvent("reply-1")));
@@ -96,20 +100,72 @@ class AgentEngineTest {
         Files.writeString(sessions.resolve("room-1.jsonl"), "{}");
         Files.writeString(sessions.resolve("room-1.log.jsonl"), "{}");
         Files.writeString(sessions.resolve("sessions.json"), "{\"sessions\":{\"room-1\":{}}}");
+        Path workspaceState = workspaceRoot
+                .resolve("user-1")
+                .resolve("room-1")
+                .resolve("user-1")
+                .resolve("agents")
+                .resolve("Planner")
+                .resolve("state")
+                .resolve("user-1")
+                .resolve("room-1");
+        Files.createDirectories(workspaceState);
+        Files.writeString(workspaceState.resolve("agent_state.json"), "{}");
+        Path legacyStateHome = workspaceRoot.resolve("legacy-state");
+        Path legacyState = legacyStateHome
+                .resolve("agent-1")
+                .resolve("user-1")
+                .resolve("room-1");
+        Files.createDirectories(legacyState);
+        Files.writeString(legacyState.resolve("agent_state.json"), "{}");
         AgentEngine engine = new AgentEngine(
                 agentBuilder,
                 new SseAdapter(),
                 roomSseHub,
                 messageMapper,
-                new WorkspaceProperties(workspaceRoot.toString()));
+                new WorkspaceProperties(workspaceRoot.toString()),
+                stateStore);
         engine.executeStream("room-1", agent, "hi");
 
-        engine.clearSessions("room-1", List.of(agent));
+        String previousStateHome = System.getProperty("agentscope.state.home");
+        System.setProperty("agentscope.state.home", legacyStateHome.toString());
+        try {
+            engine.clearSessions("room-1", List.of(agent));
+        } finally {
+            if (previousStateHome == null) {
+                System.clearProperty("agentscope.state.home");
+            } else {
+                System.setProperty("agentscope.state.home", previousStateHome);
+            }
+        }
         engine.executeStream("room-1", agent, "hi again");
 
         assertThat(sessions.resolve("room-1.jsonl")).doesNotExist();
         assertThat(sessions.resolve("room-1.log.jsonl")).doesNotExist();
         assertThat(sessions.resolve("sessions.json")).doesNotExist();
+        assertThat(workspaceState).doesNotExist();
+        assertThat(legacyState).doesNotExist();
+        verify(stateStore).delete("user-1", "room-1");
         verify(agentBuilder, times(2)).build(agent, "room-1");
+    }
+
+    @Test
+    void clearSessionsDeletesConfiguredStateStoreEvenWhenAgentIsNotCached() {
+        AgentBuilder agentBuilder = mock(AgentBuilder.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
+        AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
+        AgentEngine engine = new AgentEngine(
+                agentBuilder,
+                new SseAdapter(),
+                roomSseHub,
+                messageMapper,
+                new WorkspaceProperties(workspaceRoot.toString()),
+                stateStore);
+
+        engine.clearSessions("room-1", List.of(agent));
+
+        verify(stateStore).delete("user-1", "room-1");
     }
 }
