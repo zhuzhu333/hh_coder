@@ -19,6 +19,7 @@ package com.hh.ai.chat.service.impl;
 import com.hh.ai.agent.dao.entity.AgentDO;
 import com.hh.ai.agent.service.AgentService;
 import com.hh.ai.chat.controller.request.ChatInterruptRequest;
+import com.hh.ai.chat.controller.request.ChatRoomAgentsRequest;
 import com.hh.ai.chat.controller.request.ChatSendRequest;
 import com.hh.ai.chat.dao.entity.ChatMessageDO;
 import com.hh.ai.chat.dao.entity.ChatRoomDO;
@@ -150,6 +151,39 @@ class ChatRoomServiceImplTest {
         service.warmup("room-1");
 
         verify(agentEngine).warmup("room-1", List.of(agent));
+    }
+
+    @Test
+    void updateAgentsEvictsRemovedAgentsAndWarmsAddedAgents() {
+        UserContext.set(LoginUser.builder().userId("user-1").username("alice").role("user").build());
+        ChatRoomMapper roomMapper = mock(ChatRoomMapper.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        AgentService agentService = mock(AgentService.class);
+        AgentEngine agentEngine = mock(AgentEngine.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        when(roomMapper.selectOne(any())).thenReturn(ChatRoomDO.builder()
+                .id("room-1")
+                .ownerId("user-1")
+                .title("Website")
+                .agentIds("[\"agent-1\"]")
+                .deleted(0)
+                .build());
+        AgentDO newAgent = AgentDO.builder().id("agent-2").name("Builder").userId("user-1").build();
+        when(agentService.listOwnedByIds(List.of("agent-2"))).thenReturn(List.of(newAgent));
+        ChatRoomServiceImpl service = new ChatRoomServiceImpl(
+                roomMapper,
+                messageMapper,
+                agentService,
+                agentEngine,
+                roomSseHub,
+                new WorkspaceProperties(workspaceRoot.toString()));
+        ChatRoomAgentsRequest request = new ChatRoomAgentsRequest();
+        request.setAgentIds(List.of("agent-2"));
+
+        service.updateAgents("room-1", request);
+
+        verify(agentEngine).evictAgent("room-1", "agent-1");
+        verify(agentEngine).warmup("room-1", List.of(newAgent));
     }
 
     @Test

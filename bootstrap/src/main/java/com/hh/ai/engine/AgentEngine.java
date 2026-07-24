@@ -135,6 +135,25 @@ public class AgentEngine {
         agentBuildFuture(cacheKey, roomId, agent);
     }
 
+    public void evictAgent(String roomId, String agentId) {
+        if (!StringUtils.hasText(roomId) || !StringUtils.hasText(agentId)) {
+            return;
+        }
+        evictCacheKey(cacheKey(roomId, agentId), roomId, agentId);
+    }
+
+    public void evictAgentEverywhere(String agentId) {
+        if (!StringUtils.hasText(agentId)) {
+            return;
+        }
+        String suffix = ":" + agentId;
+        Stream.of(agents.keySet(), agentBuilds.keySet(), activeStreams.keySet(), replanVersions.keySet(), lastAccessTimes.keySet())
+                .flatMap(java.util.Collection::stream)
+                .filter(cacheKey -> cacheKey.endsWith(suffix))
+                .distinct()
+                .forEach(cacheKey -> evictCacheKey(cacheKey, roomIdFromCacheKey(cacheKey, suffix), agentId));
+    }
+
     private HarnessAgent agentFor(String roomId, AgentDO agent) {
         String cacheKey = cacheKey(roomId, agent.getId());
         try {
@@ -154,22 +173,30 @@ public class AgentEngine {
             touch(cacheKey);
             return CompletableFuture.completedFuture(existing);
         }
-        return agentBuilds.computeIfAbsent(cacheKey, ignored -> CompletableFuture.supplyAsync(() -> {
-            HarnessAgent built = agentBuilder.build(agent, roomId);
-            agents.put(cacheKey, built);
-            touch(cacheKey);
-            return built;
-        }).whenComplete((built, ex) -> {
-            agentBuilds.remove(cacheKey);
-            if (ex != null) {
-                log.warn("Failed to warm up agent. roomId={}, agentId={}", roomId, agent.getId(), ex);
-                roomSseHub.emit(roomId, new GraphNodeResponse(
-                        "error",
-                        agent.getId(),
-                        agent.getName(),
-                        Map.of("message", "Failed to warm up agent")));
-            }
-        }));
+        return agentBuilds.computeIfAbsent(cacheKey, ignored -> {
+            CompletableFuture<HarnessAgent> future = CompletableFuture.supplyAsync(() -> agentBuilder.build(agent, roomId));
+            future.whenComplete((built, ex) -> {
+                boolean currentBuild = agentBuilds.remove(cacheKey, future);
+                if (ex == null && currentBuild) {
+                    agents.put(cacheKey, built);
+                    touch(cacheKey);
+                    return;
+                }
+                if (ex == null) {
+                    closeAgent(built, roomId, agent.getId());
+                    return;
+                }
+                if (ex != null) {
+                    log.warn("Failed to warm up agent. roomId={}, agentId={}", roomId, agent.getId(), ex);
+                    roomSseHub.emit(roomId, new GraphNodeResponse(
+                            "error",
+                            agent.getId(),
+                            agent.getName(),
+                            Map.of("message", "Failed to warm up agent")));
+                }
+            });
+            return future;
+        });
     }
 
     private void touch(String cacheKey) {
@@ -212,14 +239,33 @@ public class AgentEngine {
                 Map.of("message", message == null ? "" : message)));
     }
 
-    private void closeAgentAsync(HarnessAgent harnessAgent, String roomId, String agentId) {
-        CompletableFuture.runAsync(() -> {
-            try {
-                harnessAgent.close();
-            } catch (Exception ex) {
-                log.warn("Failed to close interrupted agent. roomId={}, agentId={}", roomId, agentId, ex);
-            }
-        });
+    private void evictCacheKey(String cacheKey, String roomId, String agentId) {
+        agentBuilds.remove(cacheKey);
+        ActiveStream activeStream = activeStreams.remove(cacheKey);
+        if (activeStream != null && !activeStream.subscription().isDisposed()) {
+            activeStream.subscription().dispose();
+        }
+        replanVersions.remove(cacheKey);
+        lastAccessTimes.remove(cacheKey);
+        HarnessAgent removed = agents.remove(cacheKey);
+        if (removed != null) {
+            closeAgent(removed, roomId, agentId);
+        }
+    }
+
+    private void closeAgent(HarnessAgent harnessAgent, String roomId, String agentId) {
+        try {
+            harnessAgent.close();
+        } catch (Exception ex) {
+            log.warn("Failed to close cached agent. roomId={}, agentId={}", roomId, agentId, ex);
+        }
+    }
+
+    private String roomIdFromCacheKey(String cacheKey, String suffix) {
+        if (!cacheKey.endsWith(suffix)) {
+            return "";
+        }
+        return cacheKey.substring(0, cacheKey.length() - suffix.length());
     }
 
     private void replanAfterInterruptAsync(String cacheKey, long replanVersion, String roomId, AgentDO agent,
@@ -281,16 +327,7 @@ public class AgentEngine {
             return;
         }
         roomAgents.forEach(agent -> {
-            String cacheKey = cacheKey(roomId, agent.getId());
-            HarnessAgent remove = agents.remove(cacheKey);
-            if (remove != null) {
-                remove.close();
-            }
-            ActiveStream activeStream = activeStreams.remove(cacheKey);
-            if (activeStream != null && !activeStream.subscription().isDisposed()) {
-                activeStream.subscription().dispose();
-            }
-            replanVersions.remove(cacheKey);
+            evictAgent(roomId, agent.getId());
             deleteSessionFiles(roomId, agent);
         });
     }

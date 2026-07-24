@@ -50,8 +50,10 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -102,10 +104,20 @@ public class ChatRoomServiceImpl implements ChatRoomService {
     @Override
     public void updateAgents(String roomId, ChatRoomAgentsRequest request) {
         ChatRoomDO room = loadOwnedRoom(roomId);
+        List<String> previousAgentIds = readAgentIds(room.getAgentIds());
         List<String> agentIds = request == null || request.getAgentIds() == null ? List.of() : request.getAgentIds();
-        agentService.listOwnedByIds(agentIds);
+        List<AgentDO> agents = agentService.listOwnedByIds(agentIds);
         room.setAgentIds(writeAgentIds(agentIds));
         chatRoomMapper.updateById(room);
+        Set<String> previous = new LinkedHashSet<>(previousAgentIds);
+        Set<String> next = new LinkedHashSet<>(agentIds);
+        previous.stream()
+                .filter(agentId -> !next.contains(agentId))
+                .forEach(agentId -> agentEngine.evictAgent(room.getId(), agentId));
+        List<AgentDO> addedAgents = agents.stream()
+                .filter(agent -> !previous.contains(agent.getId()))
+                .toList();
+        agentEngine.warmup(room.getId(), addedAgents);
     }
 
     @Override

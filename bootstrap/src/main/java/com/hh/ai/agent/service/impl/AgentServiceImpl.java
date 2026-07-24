@@ -25,6 +25,7 @@ import com.hh.ai.agent.controller.vo.AgentVO;
 import com.hh.ai.agent.dao.entity.AgentDO;
 import com.hh.ai.agent.dao.mapper.AgentMapper;
 import com.hh.ai.agent.service.AgentService;
+import com.hh.ai.engine.AgentEngine;
 import com.hh.ai.framework.context.UserContext;
 import com.hh.ai.framework.exception.ClientException;
 import com.hh.ai.model.dao.entity.ModelConfigDO;
@@ -43,6 +44,7 @@ public class AgentServiceImpl implements AgentService {
 
     private final AgentMapper agentMapper;
     private final ModelConfigMapper modelConfigMapper;
+    private final AgentEngine agentEngine;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Override
@@ -113,12 +115,14 @@ public class AgentServiceImpl implements AgentService {
             record.setMcpConfig(trimToNull(request.getMcpConfig()));
         }
         agentMapper.updateById(record);
+        agentEngine.evictAgentEverywhere(record.getId());
     }
 
     @Override
     public void delete(String id) {
         AgentDO record = getOwned(id);
         agentMapper.deleteById(record.getId());
+        agentEngine.evictAgentEverywhere(record.getId());
     }
 
     @Override
