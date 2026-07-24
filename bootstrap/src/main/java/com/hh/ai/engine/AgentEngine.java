@@ -199,11 +199,9 @@ public class AgentEngine {
                 activeStream.subscription().dispose();
             }
         }
-        HarnessAgent staleAgent = agents.remove(cacheKey);
-        if (staleAgent != null) {
-            closeAgentAsync(staleAgent, roomId, agent.getId());
-        }
-        replanAfterInterruptAsync(cacheKey, replanVersion, roomId, agent, message, userId, activeStream);
+        HarnessAgent harnessAgent = agentFor(roomId, agent);
+        touch(cacheKey);
+        replanAfterInterruptAsync(cacheKey, replanVersion, roomId, agent, message, userId, activeStream, harnessAgent);
     }
 
     private void emitInterruptEvent(String roomId, String agentId, String message) {
@@ -225,7 +223,8 @@ public class AgentEngine {
     }
 
     private void replanAfterInterruptAsync(String cacheKey, long replanVersion, String roomId, AgentDO agent,
-                                           String message, String userId, ActiveStream activeStream) {
+                                           String message, String userId, ActiveStream activeStream,
+                                           HarnessAgent harnessAgent) {
         CompletableFuture.runAsync(() -> {
             if (!isLatestReplan(cacheKey, replanVersion)) {
                 return;
@@ -237,6 +236,7 @@ public class AgentEngine {
             if (!isLatestReplan(cacheKey, replanVersion)) {
                 return;
             }
+            harnessAgent.interrupt(new UserMessage(message == null ? "" : message));
             persistUserIntervention(roomId, userId, message);
             if (!isLatestReplan(cacheKey, replanVersion)) {
                 return;

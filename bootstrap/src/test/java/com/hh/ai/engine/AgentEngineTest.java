@@ -264,13 +264,13 @@ class AgentEngineTest {
         RoomSseHub roomSseHub = mock(RoomSseHub.class);
         ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
         HarnessAgent harnessAgent = mock(HarnessAgent.class);
-        HarnessAgent rebuiltAgent = mock(HarnessAgent.class);
         AgentStateStore stateStore = mock(AgentStateStore.class);
         AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
         Sinks.Many<AgentEvent> activeStream = Sinks.many().unicast().onBackpressureBuffer();
-        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent, rebuiltAgent);
-        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(activeStream.asFlux());
-        when(rebuiltAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(Flux.just(new AgentEndEvent("reply-2")));
+        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(activeStream.asFlux())
+                .thenReturn(Flux.just(new AgentEndEvent("reply-2")));
         AgentEngine engine = new AgentEngine(
                 agentBuilder,
                 new SseAdapter(),
@@ -283,10 +283,40 @@ class AgentEngineTest {
         engine.executeStream("room-1", agent, "Japan trip plan");
         engine.interruptAndReplan("room-1", agent, "I meant Argentina trip plan");
 
-        verify(agentBuilder, timeout(1000).times(2)).build(agent, "room-1");
+        verify(agentBuilder, timeout(1000).times(1)).build(agent, "room-1");
         ArgumentCaptor<Msg> captor = ArgumentCaptor.forClass(Msg.class);
-        verify(rebuiltAgent, timeout(1000)).streamEvents(captor.capture(), any(RuntimeContext.class));
-        assertThat(captor.getValue().getTextContent()).contains("Argentina trip plan");
+        verify(harnessAgent, timeout(2500).times(2)).streamEvents(captor.capture(), any(RuntimeContext.class));
+        assertThat(captor.getAllValues().get(1).getTextContent()).contains("Argentina trip plan");
+    }
+
+    @Test
+    void interruptAndReplanReusesCachedAgentInsteadOfRebuilding() {
+        AgentBuilder agentBuilder = mock(AgentBuilder.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        HarnessAgent harnessAgent = mock(HarnessAgent.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
+        AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
+        Sinks.Many<AgentEvent> activeStream = Sinks.many().unicast().onBackpressureBuffer();
+        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(activeStream.asFlux())
+                .thenReturn(Flux.just(new AgentEndEvent("reply-2")));
+        AgentEngine engine = new AgentEngine(
+                agentBuilder,
+                new SseAdapter(),
+                roomSseHub,
+                messageMapper,
+                new WorkspaceProperties(workspaceRoot.toString()),
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
+
+        engine.executeStream("room-1", agent, "Japan trip plan");
+        engine.interruptAndReplan("room-1", agent, "I meant Argentina trip plan");
+
+        verify(agentBuilder, timeout(1000).times(1)).build(agent, "room-1");
+        verify(harnessAgent, timeout(1000)).interrupt(any(UserMessage.class));
+        verify(harnessAgent, timeout(1000).times(2)).streamEvents(any(Msg.class), any(RuntimeContext.class));
     }
 
     @Test
@@ -295,13 +325,13 @@ class AgentEngineTest {
         RoomSseHub roomSseHub = mock(RoomSseHub.class);
         ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
         HarnessAgent harnessAgent = mock(HarnessAgent.class);
-        HarnessAgent rebuiltAgent = mock(HarnessAgent.class);
         AgentStateStore stateStore = mock(AgentStateStore.class);
         AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
         Sinks.Many<AgentEvent> activeStream = Sinks.many().unicast().onBackpressureBuffer();
-        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent, rebuiltAgent);
-        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(activeStream.asFlux());
-        when(rebuiltAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(Flux.just(new AgentEndEvent("reply-2")));
+        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(activeStream.asFlux())
+                .thenReturn(Flux.just(new AgentEndEvent("reply-2")));
         doAnswer(invocation -> {
             Thread.sleep(1200);
             return null;
@@ -321,10 +351,10 @@ class AgentEngineTest {
         long elapsedMillis = (System.nanoTime() - start) / 1_000_000;
 
         assertThat(elapsedMillis).isLessThan(1000);
-        verify(agentBuilder, timeout(1000).times(2)).build(agent, "room-1");
+        verify(agentBuilder, timeout(1000).times(1)).build(agent, "room-1");
         ArgumentCaptor<Msg> captor = ArgumentCaptor.forClass(Msg.class);
-        verify(rebuiltAgent, timeout(1000)).streamEvents(captor.capture(), any(RuntimeContext.class));
-        assertThat(captor.getValue().getTextContent()).contains("Argentina trip plan");
+        verify(harnessAgent, timeout(2500).times(2)).streamEvents(captor.capture(), any(RuntimeContext.class));
+        assertThat(captor.getAllValues().get(1).getTextContent()).contains("Argentina trip plan");
     }
 
     @Test
@@ -333,18 +363,18 @@ class AgentEngineTest {
         RoomSseHub roomSseHub = mock(RoomSseHub.class);
         ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
         HarnessAgent harnessAgent = mock(HarnessAgent.class);
-        HarnessAgent rebuiltAgent = mock(HarnessAgent.class);
         AgentStateStore stateStore = mock(AgentStateStore.class);
         AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
         Sinks.Many<AgentEvent> activeStream = Sinks.many().unicast().onBackpressureBuffer();
         CountDownLatch restartStarted = new CountDownLatch(1);
-        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent, rebuiltAgent);
-        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(activeStream.asFlux());
-        doAnswer(invocation -> {
-            restartStarted.countDown();
-            Thread.sleep(1200);
-            return Flux.just(new AgentEndEvent("reply-2"));
-        }).when(rebuiltAgent).streamEvents(any(Msg.class), any(RuntimeContext.class));
+        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(activeStream.asFlux())
+                .thenAnswer(invocation -> {
+                    restartStarted.countDown();
+                    Thread.sleep(1200);
+                    return Flux.just(new AgentEndEvent("reply-2"));
+                });
         AgentEngine engine = new AgentEngine(
                 agentBuilder,
                 new SseAdapter(),
@@ -369,16 +399,15 @@ class AgentEngineTest {
         RoomSseHub roomSseHub = mock(RoomSseHub.class);
         ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
         HarnessAgent harnessAgent = mock(HarnessAgent.class);
-        HarnessAgent latestAgent = mock(HarnessAgent.class);
         AgentStateStore stateStore = mock(AgentStateStore.class);
         AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
         Sinks.Many<AgentEvent> activeStream = Sinks.many().unicast().onBackpressureBuffer();
         CountDownLatch firstPersistStarted = new CountDownLatch(1);
         CountDownLatch releaseFirstPersist = new CountDownLatch(1);
         AtomicInteger insertCount = new AtomicInteger();
-        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent, latestAgent);
-        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(activeStream.asFlux());
-        when(latestAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(activeStream.asFlux())
                 .thenReturn(Flux.just(new AgentEndEvent("reply-2")));
         doAnswer(invocation -> {
             if (insertCount.incrementAndGet() == 1) {
@@ -403,10 +432,10 @@ class AgentEngineTest {
         releaseFirstPersist.countDown();
 
         ArgumentCaptor<Msg> captor = ArgumentCaptor.forClass(Msg.class);
-        verify(latestAgent, timeout(1000).times(1)).streamEvents(captor.capture(), any(RuntimeContext.class));
-        assertThat(captor.getValue().getTextContent()).contains("second intervention");
-        assertThat(captor.getValue().getTextContent()).doesNotContain("first intervention");
-        verify(agentBuilder, timeout(1000).times(2)).build(agent, "room-1");
+        verify(harnessAgent, timeout(1000).times(2)).streamEvents(captor.capture(), any(RuntimeContext.class));
+        assertThat(captor.getAllValues().get(1).getTextContent()).contains("second intervention");
+        assertThat(captor.getAllValues().get(1).getTextContent()).doesNotContain("first intervention");
+        verify(agentBuilder, timeout(1000).times(1)).build(agent, "room-1");
     }
 
     @Test
