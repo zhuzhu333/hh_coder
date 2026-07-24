@@ -1,4 +1,4 @@
-import { Send, Trash2 } from 'lucide-react';
+import { Send, Square, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import type { AgentVO } from '../../api/agent';
 import type { ChatMessageVO, ChatRoomVO } from '../../api/chat-room';
@@ -13,10 +13,13 @@ interface ChatViewProps {
   messages: ChatMessageVO[];
   streaming: Record<string, string>;
   streamingToolEvents: Record<string, GraphNodeResponse[]>;
+  pendingUserMessages: ChatMessageVO[];
+  waitingAgentIds: string[];
+  runningAgentIds: string[];
   pendingInterruptMessages: ChatMessageVO[];
   onSend(content: string, agentIds: string[]): Promise<void>;
   onClearMessages(): Promise<void>;
-  onInterrupt(agentId: string, message: string): Promise<void>;
+  onStopRunning(): Promise<void>;
 }
 
 interface MentionState {
@@ -25,21 +28,19 @@ interface MentionState {
   options: AgentVO[];
 }
 
-interface InterruptCommand {
-  agentName?: string;
-  message: string;
-}
-
 export default function ChatView({
   room,
   agents,
   messages,
   streaming,
   streamingToolEvents,
+  pendingUserMessages,
+  waitingAgentIds,
+  runningAgentIds,
   pendingInterruptMessages,
   onSend,
   onClearMessages,
-  onInterrupt,
+  onStopRunning,
 }: ChatViewProps) {
   const [content, setContent] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
@@ -56,6 +57,11 @@ export default function ChatView({
     () => Array.from(new Set([...Object.keys(streaming), ...Object.keys(streamingToolEvents)])),
     [streaming, streamingToolEvents],
   );
+  const waitingOnlyAgentIds = useMemo(
+    () => waitingAgentIds.filter((agentId) => !activeStreamAgentIds.includes(agentId)),
+    [activeStreamAgentIds, waitingAgentIds],
+  );
+  const running = runningAgentIds.length > 0;
 
   useEffect(() => {
     const list = messageListRef.current;
@@ -66,25 +72,15 @@ export default function ChatView({
       list.scrollTop = list.scrollHeight;
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [messages, streaming, streamingToolEvents, pendingInterruptMessages]);
+  }, [messages, streaming, streamingToolEvents, pendingInterruptMessages, pendingUserMessages, waitingAgentIds]);
 
   const send = async () => {
-    const trimmed = content.trim();
-    if (!trimmed) {
+    if (running) {
+      await onStopRunning();
       return;
     }
-
-    const interrupt = parseInterruptCommand(trimmed);
-    if (interrupt) {
-      const agentId = resolveInterruptAgent(interrupt, activeStreamAgentIds, selected, invitedAgents);
-      if (!agentId) {
-        alert('\u5f53\u524d\u6709\u591a\u4e2a\u6216\u6ca1\u6709\u6b63\u5728\u8f93\u51fa\u7684 Agent\uff0c\u8bf7\u70b9\u51fb\u5bf9\u5e94 Agent \u7684\u201c\u5e72\u9884\u201d\u6309\u94ae\u3002');
-        return;
-      }
-      await onInterrupt(agentId, interrupt.message);
-      setContent('');
-      setSelected([]);
-      setMention(null);
+    const trimmed = content.trim();
+    if (!trimmed) {
       return;
     }
 
@@ -193,6 +189,26 @@ export default function ChatView({
         {messages.map((message) => (
           <MessageBubble key={message.id} message={message} />
         ))}
+        {pendingUserMessages.map((message) => (
+          <MessageBubble key={message.id} message={message} />
+        ))}
+        {waitingOnlyAgentIds.map((agentId) => {
+          const agent = agentById.get(agentId);
+          return (
+            <MessageBubble
+              key={`waiting-${agentId}`}
+              message={{
+                id: `waiting-${agentId}`,
+                roomId: room.id,
+                senderType: 'AGENT',
+                senderId: agentId,
+                senderName: agent?.name ?? agentId,
+                senderAvatar: agent?.avatarUrl,
+                content: '正在等待响应...',
+              }}
+            />
+          );
+        })}
         {activeStreamAgentIds.map((agentId) => {
           const agent = agentById.get(agentId);
           return (
@@ -246,8 +262,9 @@ export default function ChatView({
             onKeyDown={handleKeyDown}
             onClick={(event) => updateMention(event.currentTarget.value, event.currentTarget.selectionStart ?? event.currentTarget.value.length)}
             onKeyUp={handleKeyUp}
+            disabled={running}
             rows={4}
-            placeholder="Type a message. Use @Agent /interrupt to stop and revise an active reply."
+            placeholder={running ? 'Agent 正在运行，点击下方按钮可停止' : '输入消息，Enter 发送'}
             style={{
               width: '100%',
               height: 96,
@@ -258,62 +275,22 @@ export default function ChatView({
               borderRadius: 'var(--radius)',
               padding: '10px 12px',
               outline: 'none',
-              background: 'var(--color-surface)',
+              background: running ? '#f5f5f5' : 'var(--color-surface)',
             }}
           />
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 10 }}>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {activeStreamAgentIds.map((agentId) => (
-              <Button
-                key={agentId}
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  const message = prompt('\u5e72\u9884\u6307\u4ee4');
-                  if (message) onInterrupt(agentId, message);
-                }}
-              >
-                {'\u5e72\u9884'} {agentById.get(agentId)?.name ?? agentId}
-              </Button>
-            ))}
+          <div style={{ minHeight: 30, display: 'flex', alignItems: 'center', color: 'var(--color-text-muted)', fontSize: 13 }}>
+            {running ? `正在运行：${runningAgentIds.map((agentId) => agentById.get(agentId)?.name ?? agentId).join('、')}` : null}
           </div>
-          <Button onClick={send}>
-            <Send size={16} />
-            {'\u53d1\u9001'}
+          <Button onClick={send} variant={running ? 'danger' : 'primary'} disabled={!running && !content.trim()}>
+            {running ? <Square size={15} /> : <Send size={16} />}
+            {running ? '正在运行' : '发送'}
           </Button>
         </div>
       </footer>
     </main>
   );
-}
-
-function parseInterruptCommand(value: string): InterruptCommand | null {
-  const match = value.match(/^(?:@(.+?)\s+)?\/interrup(?:t)?(?:\s+([\s\S]+))?$/);
-  if (!match) {
-    return null;
-  }
-  const message = (match[2] ?? '').trim();
-  if (!message) {
-    return null;
-  }
-  return {
-    agentName: match[1]?.trim(),
-    message,
-  };
-}
-
-function resolveInterruptAgent(command: InterruptCommand, activeAgentIds: string[], selectedIds: string[], invitedAgents: AgentVO[]) {
-  if (command.agentName) {
-    return invitedAgents.find((agent) => agent.name === command.agentName)?.id;
-  }
-  if (activeAgentIds.length === 1) {
-    return activeAgentIds[0];
-  }
-  if (selectedIds.length === 1) {
-    return selectedIds[0];
-  }
-  return null;
 }
 
 const mentionListStyle = {

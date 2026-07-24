@@ -27,6 +27,8 @@ export default function ChatPage() {
   const [messages, setMessages] = useState<ChatMessageVO[]>([]);
   const [streaming, setStreaming] = useState<Record<string, string>>({});
   const [streamingToolEvents, setStreamingToolEvents] = useState<Record<string, GraphNodeResponse[]>>({});
+  const [pendingUserMessages, setPendingUserMessages] = useState<ChatMessageVO[]>([]);
+  const [waitingAgentIds, setWaitingAgentIds] = useState<string[]>([]);
   const [pendingInterruptMessages, setPendingInterruptMessages] = useState<ChatMessageVO[]>([]);
   const pendingInterruptMessagesRef = useRef<ChatMessageVO[]>([]);
   const streamingBufferRef = useRef<Record<string, string>>({});
@@ -38,6 +40,14 @@ export default function ChatPage() {
 
   const currentRoom = useMemo(() => rooms.find((room) => room.id === roomId), [roomId, rooms]);
   const agentById = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents]);
+  const invitedAgents = useMemo(
+    () => agents.filter((agent) => currentRoom?.agentIds.includes(agent.id)),
+    [agents, currentRoom?.agentIds],
+  );
+  const runningAgentIds = useMemo(
+    () => Array.from(new Set([...waitingAgentIds, ...Object.keys(streaming), ...Object.keys(streamingToolEvents)])),
+    [streaming, streamingToolEvents, waitingAgentIds],
+  );
 
   const fetchRooms = async () => {
     const [roomList, agentList] = await Promise.all([listChatRooms(), listAgents()]);
@@ -48,11 +58,14 @@ export default function ChatPage() {
   const fetchMessages = useCallback(async (options?: { silent?: boolean }) => {
     if (!roomId) {
       setMessages([]);
+      setPendingUserMessages([]);
+      setWaitingAgentIds([]);
       setPendingInterruptMessages([]);
       pendingInterruptMessagesRef.current = [];
       return;
     }
     setMessages(await listMessages(roomId, options));
+    setPendingUserMessages([]);
     setPendingInterruptMessages([]);
     pendingInterruptMessagesRef.current = [];
   }, [roomId]);
@@ -79,6 +92,8 @@ export default function ChatPage() {
     toolEventsSnapshotRef.current = {};
     pendingReplanAgentIdsRef.current.clear();
     pendingInterruptMessagesRef.current = [];
+    setPendingUserMessages([]);
+    setWaitingAgentIds([]);
     setStreaming({});
     setStreamingToolEvents({});
     setPendingInterruptMessages([]);
@@ -189,6 +204,7 @@ export default function ChatPage() {
   const handleEvent = useCallback(
     (event: GraphNodeResponse) => {
       if (event.type === 'agent_start') {
+        setWaitingAgentIds((prev) => prev.filter((agentId) => agentId !== event.agentId));
         if (pendingReplanAgentIdsRef.current.has(event.agentId)) {
           appendFinalizedStreamMessage(event.agentId);
           movePendingInterruptIntoMessages(event.agentId);
@@ -213,6 +229,7 @@ export default function ChatPage() {
         scheduleStreamingFlush();
       }
       if (event.type === 'agent_end') {
+        setWaitingAgentIds((prev) => prev.filter((agentId) => agentId !== event.agentId));
         flushStreamingBuffers();
         if (pendingReplanAgentIdsRef.current.has(event.agentId)) {
           appendFinalizedStreamMessage(event.agentId);
@@ -223,6 +240,13 @@ export default function ChatPage() {
           fetchMessages({ silent: true }).catch(() => undefined);
           clearStreamState(event.agentId);
         }, 300);
+      }
+      if (event.type === 'error' || event.type === 'system') {
+        setWaitingAgentIds((prev) => prev.filter((agentId) => agentId !== event.agentId));
+        if (event.type === 'system') {
+          clearStreamState(event.agentId);
+          fetchMessages({ silent: true }).catch(() => undefined);
+        }
       }
     },
     [
@@ -252,35 +276,36 @@ export default function ChatPage() {
     if (!roomId) {
       return;
     }
-    await sendMessage(roomId, content, agentIds);
-    await fetchMessages();
-  };
-
-  const handleInterrupt = async (agentId: string, message: string) => {
-    if (!roomId) {
-      return;
-    }
-    pendingReplanAgentIdsRef.current.add(agentId);
+    const targetAgentIds = agentIds.length ? agentIds : invitedAgents.map((agent) => agent.id);
     const localMessage: ChatMessageVO = {
-      id: `local-interrupt-${agentId}-${Date.now()}`,
+      id: `local-user-${Date.now()}`,
       roomId,
       senderType: 'USER',
-      senderId: agentId,
+      senderId: 'me',
       senderName: '\u6211',
-      content: message,
+      content,
       createTime: new Date().toISOString(),
     };
-    pendingInterruptMessagesRef.current = [
-      ...pendingInterruptMessagesRef.current.filter((item) => item.senderId !== agentId),
-      localMessage,
-    ];
-    setPendingInterruptMessages(pendingInterruptMessagesRef.current);
+    setPendingUserMessages((prev) => [...prev, localMessage]);
+    setWaitingAgentIds(targetAgentIds);
     try {
-      await interruptAgent(roomId, agentId, message);
+      await sendMessage(roomId, content, agentIds);
     } catch (error) {
-      pendingReplanAgentIdsRef.current.delete(agentId);
+      setPendingUserMessages((prev) => prev.filter((message) => message.id !== localMessage.id));
+      setWaitingAgentIds([]);
       throw error;
     }
+  };
+
+  const handleStopRunning = async () => {
+    if (!roomId || runningAgentIds.length === 0) {
+      return;
+    }
+    const agentIds = runningAgentIds;
+    setWaitingAgentIds((prev) => prev.filter((agentId) => !agentIds.includes(agentId)));
+    agentIds.forEach(clearStreamState);
+    await Promise.all(agentIds.map((agentId) => interruptAgent(roomId, agentId, '')));
+    await fetchMessages({ silent: true });
   };
 
   const handleClearMessages = async () => {
@@ -291,6 +316,8 @@ export default function ChatPage() {
     pendingReplanAgentIdsRef.current.clear();
     pendingInterruptMessagesRef.current = [];
     setMessages([]);
+    setPendingUserMessages([]);
+    setWaitingAgentIds([]);
     setStreaming({});
     setStreamingToolEvents({});
     setPendingInterruptMessages([]);
@@ -304,6 +331,8 @@ export default function ChatPage() {
     pendingReplanAgentIdsRef.current.clear();
     pendingInterruptMessagesRef.current = [];
     setMessages([]);
+    setPendingUserMessages([]);
+    setWaitingAgentIds([]);
     setStreaming({});
     setStreamingToolEvents({});
     setPendingInterruptMessages([]);
@@ -329,10 +358,13 @@ export default function ChatPage() {
         messages={messages}
         streaming={streaming}
         streamingToolEvents={streamingToolEvents}
+        pendingUserMessages={pendingUserMessages}
+        waitingAgentIds={waitingAgentIds}
+        runningAgentIds={runningAgentIds}
         pendingInterruptMessages={pendingInterruptMessages}
         onSend={handleSend}
         onClearMessages={handleClearMessages}
-        onInterrupt={handleInterrupt}
+        onStopRunning={handleStopRunning}
       />
       <WorkspacePanel roomId={roomId} />
     </div>
