@@ -259,6 +259,36 @@ class AgentEngineTest {
     }
 
     @Test
+    void interruptStopsActiveStreamWithoutRestarting() throws Exception {
+        AgentBuilder agentBuilder = mock(AgentBuilder.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        HarnessAgent harnessAgent = mock(HarnessAgent.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
+        AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
+        CountDownLatch cancelled = new CountDownLatch(1);
+        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(Flux.<AgentEvent>never().doOnCancel(cancelled::countDown));
+        AgentEngine engine = new AgentEngine(
+                agentBuilder,
+                new SseAdapter(),
+                roomSseHub,
+                messageMapper,
+                new WorkspaceProperties(workspaceRoot.toString()),
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
+
+        engine.executeStream("room-1", agent, "hi");
+        engine.interrupt("room-1", "agent-1", "");
+
+        assertThat(cancelled.await(1, TimeUnit.SECONDS)).isTrue();
+        verify(harnessAgent).interrupt(any(UserMessage.class));
+        verify(harnessAgent, times(1)).streamEvents(any(Msg.class), any(RuntimeContext.class));
+        verify(agentBuilder, times(1)).build(agent, "room-1");
+    }
+
+    @Test
     void interruptAndReplanDoesNotWaitForActiveStreamToComplete() {
         AgentBuilder agentBuilder = mock(AgentBuilder.class);
         RoomSseHub roomSseHub = mock(RoomSseHub.class);

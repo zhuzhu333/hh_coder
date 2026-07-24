@@ -196,13 +196,13 @@ public class ChatRoomServiceImpl implements ChatRoomService {
         }
         ChatRoomDO room = loadOwnedRoom(roomId);
         String agentId = requireText(request.getAgentId(), "Agent id cannot be empty");
-        String message = requireText(request.getMessage(), "Interrupt message cannot be empty");
-        AgentDO targetAgent = agentService.listOwnedByIds(readAgentIds(room.getAgentIds()))
+        String message = request.getMessage() == null ? "" : request.getMessage();
+        agentService.listOwnedByIds(readAgentIds(room.getAgentIds()))
                 .stream()
                 .filter(agent -> agentId.equals(agent.getId()))
                 .findFirst()
                 .orElseThrow(() -> new ClientException("Agent is not in this chat room"));
-        agentEngine.interruptAndReplan(room.getId(), targetAgent, message);
+        agentEngine.interrupt(room.getId(), agentId, message);
     }
 
     private List<AgentDO> resolveTargets(String content, List<String> explicitAgentIds, List<AgentDO> invitedAgents) {

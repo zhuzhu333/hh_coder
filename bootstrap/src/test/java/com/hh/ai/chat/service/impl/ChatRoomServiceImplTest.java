@@ -91,7 +91,7 @@ class ChatRoomServiceImplTest {
     }
 
     @Test
-    void interruptDelegatesReplanToTargetAgentWithLatestInstruction() {
+    void interruptDelegatesStopToTargetAgentWithLatestInstruction() {
         UserContext.set(LoginUser.builder().userId("user-1").username("alice").role("user").build());
         ChatRoomMapper roomMapper = mock(ChatRoomMapper.class);
         ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
@@ -120,7 +120,8 @@ class ChatRoomServiceImplTest {
 
         service.interrupt("room-1", request);
 
-        verify(agentEngine).interruptAndReplan("room-1", agent, "I meant blue background");
+        verify(agentEngine).interrupt("room-1", "agent-1", "I meant blue background");
+        verify(agentEngine, never()).interruptAndReplan(eq("room-1"), eq(agent), any());
     }
 
     @Test

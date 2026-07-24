@@ -111,7 +111,7 @@ public class AgentEngine {
                     }
                 })
                 .subscribe(response -> roomSseHub.emit(roomId, response));
-        ActiveStream activeStream = new ActiveStream(roomId, agent, subscription, replyBuffer, toolEvents, persisted);
+        ActiveStream activeStream = new ActiveStream(roomId, agent, harnessAgent, subscription, replyBuffer, toolEvents, persisted);
         currentStream.set(activeStream);
         if (!subscription.isDisposed()) {
             ActiveStream previous = activeStreams.put(cacheKey, activeStream);
@@ -218,7 +218,11 @@ public class AgentEngine {
     public void interrupt(String roomId, String agentId, String message) {
         String cacheKey = cacheKey(roomId, agentId);
         emitInterruptEvent(roomId, agentId, message);
-        HarnessAgent harnessAgent = agents.get(cacheKey);
+        ActiveStream activeStream = activeStreams.remove(cacheKey);
+        if (activeStream != null && !activeStream.subscription().isDisposed()) {
+            activeStream.subscription().dispose();
+        }
+        HarnessAgent harnessAgent = activeStream == null ? agents.get(cacheKey) : activeStream.harnessAgent();
         if (harnessAgent != null) {
             harnessAgent.interrupt(new UserMessage(message == null ? "" : message));
         }
@@ -522,7 +526,7 @@ public class AgentEngine {
         }
     }
 
-    private record ActiveStream(String roomId, AgentDO agent, Disposable subscription, StringBuilder replyBuffer,
+    private record ActiveStream(String roomId, AgentDO agent, HarnessAgent harnessAgent, Disposable subscription, StringBuilder replyBuffer,
                                 List<GraphNodeResponse> toolEvents, AtomicBoolean persisted) {
     }
 }
