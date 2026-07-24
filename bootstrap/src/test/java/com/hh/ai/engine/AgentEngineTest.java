@@ -283,9 +283,71 @@ class AgentEngineTest {
         engine.interrupt("room-1", "agent-1", "");
 
         assertThat(cancelled.await(1, TimeUnit.SECONDS)).isTrue();
-        verify(harnessAgent).interrupt(any(UserMessage.class));
+        verify(harnessAgent, timeout(1000)).interrupt(any(UserMessage.class));
         verify(harnessAgent, times(1)).streamEvents(any(Msg.class), any(RuntimeContext.class));
         verify(agentBuilder, times(1)).build(agent, "room-1");
+    }
+
+    @Test
+    void interruptPersistsPartialReplyBeforeStoppingStream() throws Exception {
+        AgentBuilder agentBuilder = mock(AgentBuilder.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        HarnessAgent harnessAgent = mock(HarnessAgent.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
+        AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
+        Sinks.Many<AgentEvent> activeStream = Sinks.many().unicast().onBackpressureBuffer();
+        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(activeStream.asFlux());
+        AgentEngine engine = new AgentEngine(
+                agentBuilder,
+                new SseAdapter(),
+                roomSseHub,
+                messageMapper,
+                new WorkspaceProperties(workspaceRoot.toString()),
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
+
+        engine.executeStream("room-1", agent, "hi");
+        activeStream.tryEmitNext(new TextBlockDeltaEvent("reply-1", "block-1", "partial reply"));
+        engine.interrupt("room-1", "agent-1", "");
+
+        ArgumentCaptor<ChatMessageDO> messageCaptor = ArgumentCaptor.forClass(ChatMessageDO.class);
+        verify(messageMapper).insert(messageCaptor.capture());
+        assertThat(messageCaptor.getValue().getSenderType()).isEqualTo("AGENT");
+        assertThat(messageCaptor.getValue().getContent()).isEqualTo("partial reply");
+    }
+
+    @Test
+    void interruptDoesNotWaitForBlockingAgentInterruptCallback() {
+        AgentBuilder agentBuilder = mock(AgentBuilder.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        HarnessAgent harnessAgent = mock(HarnessAgent.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
+        AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
+        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(Flux.never());
+        doAnswer(invocation -> {
+            Thread.sleep(1200);
+            return null;
+        }).when(harnessAgent).interrupt(any(UserMessage.class));
+        AgentEngine engine = new AgentEngine(
+                agentBuilder,
+                new SseAdapter(),
+                roomSseHub,
+                messageMapper,
+                new WorkspaceProperties(workspaceRoot.toString()),
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
+
+        engine.executeStream("room-1", agent, "hi");
+        long start = System.nanoTime();
+        engine.interrupt("room-1", "agent-1", "");
+        long elapsedMillis = (System.nanoTime() - start) / 1_000_000;
+
+        assertThat(elapsedMillis).isLessThan(1000);
+        verify(harnessAgent, timeout(2000)).interrupt(any(UserMessage.class));
     }
 
     @Test

@@ -219,13 +219,27 @@ public class AgentEngine {
         String cacheKey = cacheKey(roomId, agentId);
         emitInterruptEvent(roomId, agentId, message);
         ActiveStream activeStream = activeStreams.remove(cacheKey);
+        if (activeStream != null) {
+            persistReply(activeStream.roomId(), activeStream.agent(), activeStream.replyBuffer(),
+                    activeStream.toolEvents(), activeStream.persisted());
+        }
         if (activeStream != null && !activeStream.subscription().isDisposed()) {
             activeStream.subscription().dispose();
         }
         HarnessAgent harnessAgent = activeStream == null ? agents.get(cacheKey) : activeStream.harnessAgent();
         if (harnessAgent != null) {
-            harnessAgent.interrupt(new UserMessage(message == null ? "" : message));
+            interruptAgentAsync(harnessAgent, roomId, agentId, message);
         }
+    }
+
+    private void interruptAgentAsync(HarnessAgent harnessAgent, String roomId, String agentId, String message) {
+        CompletableFuture.runAsync(() -> {
+            try {
+                harnessAgent.interrupt(new UserMessage(message == null ? "" : message));
+            } catch (RuntimeException ex) {
+                log.warn("Failed to interrupt agent. roomId={}, agentId={}", roomId, agentId, ex);
+            }
+        });
     }
 
     public void interruptAndReplan(String roomId, AgentDO agent, String message) {

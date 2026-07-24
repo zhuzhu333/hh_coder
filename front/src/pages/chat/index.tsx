@@ -244,8 +244,9 @@ export default function ChatPage() {
       if (event.type === 'error' || event.type === 'system') {
         setWaitingAgentIds((prev) => prev.filter((agentId) => agentId !== event.agentId));
         if (event.type === 'system') {
-          clearStreamState(event.agentId);
-          fetchMessages({ silent: true }).catch(() => undefined);
+          setTimeout(() => {
+            fetchMessages({ silent: true }).finally(() => clearStreamState(event.agentId));
+          }, 300);
         }
       }
     },
@@ -303,9 +304,9 @@ export default function ChatPage() {
     }
     const agentIds = runningAgentIds;
     setWaitingAgentIds((prev) => prev.filter((agentId) => !agentIds.includes(agentId)));
-    agentIds.forEach(clearStreamState);
     await Promise.all(agentIds.map((agentId) => interruptAgent(roomId, agentId, '')));
     await fetchMessages({ silent: true });
+    agentIds.forEach(clearStreamState);
   };
 
   const handleClearMessages = async () => {
