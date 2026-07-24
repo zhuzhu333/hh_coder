@@ -28,7 +28,7 @@ public class SandboxProperties {
     private String dockerHost = "tcp://localhost:2375";
 
     /** 沙箱镜像 */
-    private String image = "ubuntu:24.04";
+    private String image = "python:3.12-slim";
 
     /** 容器内工作区根目录 */
     private String workspaceRoot = "/workspace";

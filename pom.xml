@@ -24,7 +24,6 @@
         <s3.version>2.40.2</s3.version>
         <sa-token.version>1.43.0</sa-token.version>
         <transmittable-thread-local.version>2.14.5</transmittable-thread-local.version>
-        <redisson.version>4.0.0</redisson.version>
         <okhttp.version>5.3.2</okhttp.version>
         <bizlog-sdk.version>3.0.6</bizlog-sdk.version>
         <agentscope.version>2.0.0</agentscope.version>
@@ -93,11 +92,6 @@
                 <version>${transmittable-thread-local.version}</version>
             </dependency>
 
-            <dependency>
-                <groupId>org.redisson</groupId>
-                <artifactId>redisson-spring-boot-starter</artifactId>
-                <version>${redisson.version}</version>
-            </dependency>
             <dependency>
                 <groupId>com.squareup.okhttp3</groupId>
                 <artifactId>okhttp</artifactId>

@@ -1,4 +1,4 @@
-import client from './client';
+import client, { SILENT_ERROR_HEADER } from './client';
 
 export interface ChatRoomVO {
   id: string;
@@ -34,8 +34,11 @@ export async function updateRoomAgents(roomId: string, agentIds: string[]) {
   await client.put(`/chat-rooms/${roomId}/agents`, { agentIds });
 }
 
-export async function listMessages(roomId: string) {
-  const res = await client.get(`/chat-rooms/${roomId}/messages`);
+export async function listMessages(roomId: string, options?: { silent?: boolean }) {
+  const res = await client.get(`/chat-rooms/${roomId}/messages`, {
+    timeout: 30000,
+    headers: options?.silent ? { [SILENT_ERROR_HEADER]: '1' } : undefined,
+  });
   return res.data.data as ChatMessageVO[];
 }
 

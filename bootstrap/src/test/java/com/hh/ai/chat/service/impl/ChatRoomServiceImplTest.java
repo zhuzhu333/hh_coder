@@ -18,6 +18,7 @@ package com.hh.ai.chat.service.impl;
 
 import com.hh.ai.agent.dao.entity.AgentDO;
 import com.hh.ai.agent.service.AgentService;
+import com.hh.ai.chat.controller.request.ChatInterruptRequest;
 import com.hh.ai.chat.controller.request.ChatSendRequest;
 import com.hh.ai.chat.dao.entity.ChatMessageDO;
 import com.hh.ai.chat.dao.entity.ChatRoomDO;
@@ -36,8 +37,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
-import static org.mockito.ArgumentMatchers.any;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -86,6 +87,39 @@ class ChatRoomServiceImplTest {
 
         verify(agentEngine).executeStream(eq("room-1"), eq(planner), eq("@Planner help plan Tokyo"));
         verify(agentEngine, never()).executeStream(eq("room-1"), eq(researcher), any());
+    }
+
+    @Test
+    void interruptDelegatesReplanToTargetAgentWithLatestInstruction() {
+        UserContext.set(LoginUser.builder().userId("user-1").username("alice").role("user").build());
+        ChatRoomMapper roomMapper = mock(ChatRoomMapper.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        AgentService agentService = mock(AgentService.class);
+        AgentEngine agentEngine = mock(AgentEngine.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        when(roomMapper.selectOne(any())).thenReturn(ChatRoomDO.builder()
+                .id("room-1")
+                .ownerId("user-1")
+                .title("Website")
+                .agentIds("[\"agent-1\"]")
+                .deleted(0)
+                .build());
+        AgentDO agent = AgentDO.builder().id("agent-1").name("Builder").userId("user-1").build();
+        when(agentService.listOwnedByIds(List.of("agent-1"))).thenReturn(List.of(agent));
+        ChatRoomServiceImpl service = new ChatRoomServiceImpl(
+                roomMapper,
+                messageMapper,
+                agentService,
+                agentEngine,
+                roomSseHub,
+                new WorkspaceProperties(workspaceRoot.toString()));
+        ChatInterruptRequest request = new ChatInterruptRequest();
+        request.setAgentId("agent-1");
+        request.setMessage("I meant blue background");
+
+        service.interrupt("room-1", request);
+
+        verify(agentEngine).interruptAndReplan("room-1", agent, "I meant blue background");
     }
 
     @Test

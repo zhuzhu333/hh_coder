@@ -1,8 +1,9 @@
 import { Send, Trash2 } from 'lucide-react';
-import { useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import type { AgentVO } from '../../api/agent';
 import type { ChatMessageVO, ChatRoomVO } from '../../api/chat-room';
 import { Button } from '../../components/ui/Button';
+import type { GraphNodeResponse } from '../../hooks/useSSE';
 import AgentPicker from './AgentPicker';
 import MessageBubble from './MessageBubble';
 
@@ -11,6 +12,8 @@ interface ChatViewProps {
   agents: AgentVO[];
   messages: ChatMessageVO[];
   streaming: Record<string, string>;
+  streamingToolEvents: Record<string, GraphNodeResponse[]>;
+  pendingInterruptMessages: ChatMessageVO[];
   onSend(content: string, agentIds: string[]): Promise<void>;
   onClearMessages(): Promise<void>;
   onInterrupt(agentId: string, message: string): Promise<void>;
@@ -22,22 +25,70 @@ interface MentionState {
   options: AgentVO[];
 }
 
-export default function ChatView({ room, agents, messages, streaming, onSend, onClearMessages, onInterrupt }: ChatViewProps) {
+interface InterruptCommand {
+  agentName?: string;
+  message: string;
+}
+
+export default function ChatView({
+  room,
+  agents,
+  messages,
+  streaming,
+  streamingToolEvents,
+  pendingInterruptMessages,
+  onSend,
+  onClearMessages,
+  onInterrupt,
+}: ChatViewProps) {
   const [content, setContent] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const [mention, setMention] = useState<MentionState | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const messageListRef = useRef<HTMLElement | null>(null);
   const invitedAgents = useMemo(
     () => agents.filter((agent) => room?.agentIds.includes(agent.id)),
     [agents, room?.agentIds],
   );
+  const agentById = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents]);
+  const activeStreamAgentIds = useMemo(
+    () => Array.from(new Set([...Object.keys(streaming), ...Object.keys(streamingToolEvents)])),
+    [streaming, streamingToolEvents],
+  );
 
-  const send = async () => {
-    if (!content.trim()) {
+  useEffect(() => {
+    const list = messageListRef.current;
+    if (!list) {
       return;
     }
-    await onSend(content.trim(), selected);
+    const frame = window.requestAnimationFrame(() => {
+      list.scrollTop = list.scrollHeight;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [messages, streaming, streamingToolEvents, pendingInterruptMessages]);
+
+  const send = async () => {
+    const trimmed = content.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    const interrupt = parseInterruptCommand(trimmed);
+    if (interrupt) {
+      const agentId = resolveInterruptAgent(interrupt, activeStreamAgentIds, selected, invitedAgents);
+      if (!agentId) {
+        alert('\u5f53\u524d\u6709\u591a\u4e2a\u6216\u6ca1\u6709\u6b63\u5728\u8f93\u51fa\u7684 Agent\uff0c\u8bf7\u70b9\u51fb\u5bf9\u5e94 Agent \u7684\u201c\u5e72\u9884\u201d\u6309\u94ae\u3002');
+        return;
+      }
+      await onInterrupt(agentId, interrupt.message);
+      setContent('');
+      setSelected([]);
+      setMention(null);
+      return;
+    }
+
+    await onSend(trimmed, selected);
     setContent('');
     setSelected([]);
     setMention(null);
@@ -124,7 +175,7 @@ export default function ChatView({ room, agents, messages, streaming, onSend, on
   if (!room) {
     return (
       <main style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-text-muted)' }}>
-        选择或创建聊天室
+        {'\u9009\u62e9\u6216\u521b\u5efa\u804a\u5929\u5ba4'}
       </main>
     );
   }
@@ -135,15 +186,15 @@ export default function ChatView({ room, agents, messages, streaming, onSend, on
         <h1 style={{ fontSize: 18, fontWeight: 600 }}>{room.title}</h1>
         <Button variant="secondary" size="sm" onClick={onClearMessages}>
           <Trash2 size={15} />
-          清空
+          {'\u6e05\u7a7a'}
         </Button>
       </header>
-      <section style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 0' }}>
+      <section ref={messageListRef} style={{ flex: 1, minHeight: 0, overflow: 'auto', padding: '16px 0' }}>
         {messages.map((message) => (
           <MessageBubble key={message.id} message={message} />
         ))}
-        {Object.entries(streaming).map(([agentId, text]) => {
-          const agent = agents.find((item) => item.id === agentId);
+        {activeStreamAgentIds.map((agentId) => {
+          const agent = agentById.get(agentId);
           return (
             <MessageBubble
               key={`stream-${agentId}`}
@@ -154,11 +205,15 @@ export default function ChatView({ room, agents, messages, streaming, onSend, on
                 senderId: agentId,
                 senderName: agent?.name ?? agentId,
                 senderAvatar: agent?.avatarUrl,
-                content: text,
+                content: streaming[agentId] ?? '',
               }}
+              liveToolEvents={streamingToolEvents[agentId]}
             />
           );
         })}
+        {pendingInterruptMessages.map((message) => (
+          <MessageBubble key={message.id} message={message} />
+        ))}
       </section>
       <footer style={{ flexShrink: 0, borderTop: '1px solid var(--color-border)', paddingTop: 12 }}>
         <AgentPicker agents={invitedAgents} selectedIds={selected} onChange={setSelected} />
@@ -192,7 +247,7 @@ export default function ChatView({ room, agents, messages, streaming, onSend, on
             onClick={(event) => updateMention(event.currentTarget.value, event.currentTarget.selectionStart ?? event.currentTarget.value.length)}
             onKeyUp={handleKeyUp}
             rows={4}
-            placeholder="输入消息，@ 呼叫 Agent，Enter 发送，Shift+Enter 换行"
+            placeholder="Type a message. Use @Agent /interrupt to stop and revise an active reply."
             style={{
               width: '100%',
               height: 96,
@@ -209,28 +264,56 @@ export default function ChatView({ room, agents, messages, streaming, onSend, on
         </div>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 10 }}>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            {Object.keys(streaming).map((agentId) => (
+            {activeStreamAgentIds.map((agentId) => (
               <Button
                 key={agentId}
                 variant="secondary"
                 size="sm"
                 onClick={() => {
-                  const message = prompt('干预指令');
+                  const message = prompt('\u5e72\u9884\u6307\u4ee4');
                   if (message) onInterrupt(agentId, message);
                 }}
               >
-                干预 {agents.find((agent) => agent.id === agentId)?.name ?? agentId}
+                {'\u5e72\u9884'} {agentById.get(agentId)?.name ?? agentId}
               </Button>
             ))}
           </div>
           <Button onClick={send}>
             <Send size={16} />
-            发送
+            {'\u53d1\u9001'}
           </Button>
         </div>
       </footer>
     </main>
   );
+}
+
+function parseInterruptCommand(value: string): InterruptCommand | null {
+  const match = value.match(/^(?:@(.+?)\s+)?\/interrup(?:t)?(?:\s+([\s\S]+))?$/);
+  if (!match) {
+    return null;
+  }
+  const message = (match[2] ?? '').trim();
+  if (!message) {
+    return null;
+  }
+  return {
+    agentName: match[1]?.trim(),
+    message,
+  };
+}
+
+function resolveInterruptAgent(command: InterruptCommand, activeAgentIds: string[], selectedIds: string[], invitedAgents: AgentVO[]) {
+  if (command.agentName) {
+    return invitedAgents.find((agent) => agent.name === command.agentName)?.id;
+  }
+  if (activeAgentIds.length === 1) {
+    return activeAgentIds[0];
+  }
+  if (selectedIds.length === 1) {
+    return selectedIds[0];
+  }
+  return null;
 }
 
 const mentionListStyle = {

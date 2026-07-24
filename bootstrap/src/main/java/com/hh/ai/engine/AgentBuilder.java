@@ -20,6 +20,7 @@ import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.hh.ai.agent.dao.entity.AgentDO;
 import com.hh.ai.config.SkillCenterProperties;
 import com.hh.ai.config.WorkspaceProperties;
+import com.hh.ai.config.sandbox.SafeSandboxBackedFilesystem;
 import com.hh.ai.config.sandbox.SandboxConfiguration;
 import com.hh.ai.framework.exception.ClientException;
 import com.hh.ai.model.config.DynamicModelFactory;
@@ -27,9 +28,16 @@ import com.hh.ai.model.dao.entity.ModelConfigDO;
 import com.hh.ai.model.dao.mapper.ModelConfigMapper;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.harness.agent.HarnessAgent;
+import io.agentscope.harness.agent.filesystem.spec.SandboxFilesystemSpec;
+import io.agentscope.harness.agent.middleware.SandboxLifecycleMiddleware;
+import io.agentscope.harness.agent.sandbox.SandboxContext;
+import io.agentscope.harness.agent.sandbox.SandboxExecutionGuard;
+import io.agentscope.harness.agent.sandbox.SandboxManager;
+import io.agentscope.harness.agent.sandbox.SessionSandboxStateStore;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
+import java.lang.reflect.Field;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -63,17 +71,34 @@ public class AgentBuilder {
             throw new ClientException("Failed to create workspace directory");
         }
 
-        return HarnessAgent.builder()
+        SandboxFilesystemSpec filesystemSpec = sandboxConfiguration.dockerFilesystemSpec(outputPath);
+        SafeSandboxBackedFilesystem filesystem = new SafeSandboxBackedFilesystem();
+        SandboxContext sandboxContext = filesystemSpec.toSandboxContext(workspacePath);
+        SandboxExecutionGuard executionGuard = filesystemSpec.getExecutionGuard() == null
+                ? SandboxExecutionGuard.noop()
+                : filesystemSpec.getExecutionGuard();
+        SandboxManager sandboxManager = new SandboxManager(
+                sandboxContext.getClient(),
+                new SessionSandboxStateStore(agentStateStore, agent.getId()),
+                agent.getId(),
+                executionGuard);
+
+        SandboxLifecycleMiddleware sandboxLifecycleMiddleware =
+                new SandboxLifecycleMiddleware(sandboxManager, filesystem);
+        HarnessAgent harnessAgent = HarnessAgent.builder()
                 .agentId(agent.getId())
                 .name(agent.getName())
                 .description(agent.getDescription())
                 .sysPrompt(mergePrompt(EXECUTION_CONSTRAINT_PROMPT, agent.getSysPrompt()))
                 .model(dynamicModelFactory.createChatModel(modelConfig))
                 .stateStore(agentStateStore)
+                .disableSessionPersistence()
                 .workspace(workspacePath)
-                .filesystem(sandboxConfiguration.dockerFilesystemSpec(outputPath))
+                .abstractFilesystem(filesystem)
                 .projectGlobalSkillsDir(skillCenterProperties.basePath())
                 .build();
+        attachSandboxLifecycle(harnessAgent, sandboxContext, sandboxLifecycleMiddleware);
+        return harnessAgent;
     }
 
     private String mergePrompt(String executionConstraints, String userPrompt) {
@@ -92,5 +117,21 @@ public class AgentBuilder {
             throw new ClientException("Model config does not exist");
         }
         return modelConfig;
+    }
+
+    private void attachSandboxLifecycle(HarnessAgent harnessAgent, SandboxContext sandboxContext,
+                                        SandboxLifecycleMiddleware sandboxLifecycleMiddleware) {
+        try {
+            setField(harnessAgent, "defaultSandboxContext", sandboxContext);
+            setField(harnessAgent, "sandboxLifecycleMw", sandboxLifecycleMiddleware);
+        } catch (ReflectiveOperationException ex) {
+            throw new ClientException("Failed to configure sandbox lifecycle");
+        }
+    }
+
+    private void setField(Object target, String fieldName, Object value) throws ReflectiveOperationException {
+        Field field = target.getClass().getDeclaredField(fieldName);
+        field.setAccessible(true);
+        field.set(target, value);
     }
 }

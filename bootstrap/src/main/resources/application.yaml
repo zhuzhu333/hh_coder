@@ -28,17 +28,16 @@ spring:
 
   data:
     redis:
-      host: r-bp1kzhwglw5k8kb9lnpd.redis.rds.aliyuncs.com
-      port: 6379
-      password: Ceat@2019
-      database: 19
+      host: ${REDIS_HOST:r-bp1kzhwglw5k8kb9lnpd.redis.rds.aliyuncs.com}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:Ceat@2019}
+      database: ${REDIS_DATABASE:19}
 
 hh:
   skill:
-    base-dir: H:\demo\hh_coder\testskill
+    base-dir: E:\demo\java\hh_coder\testskill
   workspace:
-    base-dir: H:\demo\hh_coder\workspace
-
+    base-dir: E:\demo\java\hh_coder\workspace
 # =========================================================================
 # 自定义 Sandbox 配置（自己写的 @ConfigurationProperties 读取）
 # =========================================================================
@@ -48,7 +47,7 @@ agentscope:
     docker-host: ${DOCKER_HOST:tcp://localhost:2375}
 
     # 沙箱容器镜像
-    image: ${SANDBOX_IMAGE:ubuntu:24.04}
+    image: ${SANDBOX_IMAGE:python:3.12-slim}
 
     # 容器内工作区路径
     workspace-root: ${SANDBOX_WORKSPACE_ROOT:/workspace}
@@ -67,6 +66,6 @@ agentscope:
     exec-timeout-seconds: ${SANDBOX_EXEC_TIMEOUT:300}
     start-timeout-seconds: ${SANDBOX_START_TIMEOUT:120}
   redis:
-    enabled: true
+    enabled: ${AGENTSCOPE_REDIS_ENABLED:true}
 
 

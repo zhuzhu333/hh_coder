@@ -27,10 +27,14 @@ import com.hh.ai.model.dao.mapper.ModelConfigMapper;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.JsonFileAgentStateStore;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
+import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.filesystem.spec.SandboxFilesystemSpec;
+import io.agentscope.harness.agent.middleware.SandboxLifecycleMiddleware;
+import io.agentscope.harness.agent.sandbox.SandboxContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.lang.reflect.Field;
 import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -44,7 +48,7 @@ class AgentBuilderTest {
     Path tempDir;
 
     @Test
-    void buildMergesExecutionConstraintsBeforeUserPromptAndCreatesOutputDirectory() {
+    void buildMergesExecutionConstraintsBeforeUserPromptAndCreatesOutputDirectory() throws Exception {
         ModelConfigMapper modelConfigMapper = mock(ModelConfigMapper.class);
         DynamicModelFactory dynamicModelFactory = mock(DynamicModelFactory.class);
         when(modelConfigMapper.selectOne(any())).thenReturn(ModelConfigDO.builder()
@@ -81,6 +85,14 @@ class AgentBuilderTest {
                 .isDirectory();
         assertThat(sandboxConfiguration.outputPath).isEqualTo(outputDirectory.toAbsolutePath().normalize());
         assertThat(harnessAgent.getStateStore()).isSameAs(stateStore);
+        assertThat(readField(harnessAgent, "defaultSandboxContext", SandboxContext.class)).isNotNull();
+        assertThat(readField(harnessAgent, "sandboxLifecycleMw", SandboxLifecycleMiddleware.class)).isNotNull();
+    }
+
+    private <T> T readField(HarnessAgent harnessAgent, String name, Class<T> type) throws Exception {
+        Field field = HarnessAgent.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return type.cast(field.get(harnessAgent));
     }
 
     private static class CapturingSandboxConfiguration extends SandboxConfiguration {

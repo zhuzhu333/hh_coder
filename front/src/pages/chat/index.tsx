@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { listAgents, type AgentVO } from '../../api/agent';
 import {
@@ -25,8 +25,18 @@ export default function ChatPage() {
   const [agents, setAgents] = useState<AgentVO[]>([]);
   const [messages, setMessages] = useState<ChatMessageVO[]>([]);
   const [streaming, setStreaming] = useState<Record<string, string>>({});
+  const [streamingToolEvents, setStreamingToolEvents] = useState<Record<string, GraphNodeResponse[]>>({});
+  const [pendingInterruptMessages, setPendingInterruptMessages] = useState<ChatMessageVO[]>([]);
+  const pendingInterruptMessagesRef = useRef<ChatMessageVO[]>([]);
+  const streamingBufferRef = useRef<Record<string, string>>({});
+  const streamingSnapshotRef = useRef<Record<string, string>>({});
+  const toolEventsBufferRef = useRef<Record<string, GraphNodeResponse[]>>({});
+  const toolEventsSnapshotRef = useRef<Record<string, GraphNodeResponse[]>>({});
+  const flushFrameRef = useRef<number | null>(null);
+  const pendingReplanAgentIdsRef = useRef<Set<string>>(new Set());
 
   const currentRoom = useMemo(() => rooms.find((room) => room.id === roomId), [roomId, rooms]);
+  const agentById = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents]);
 
   const fetchRooms = async () => {
     const [roomList, agentList] = await Promise.all([listChatRooms(), listAgents()]);
@@ -34,12 +44,16 @@ export default function ChatPage() {
     setAgents(agentList);
   };
 
-  const fetchMessages = useCallback(async () => {
+  const fetchMessages = useCallback(async (options?: { silent?: boolean }) => {
     if (!roomId) {
       setMessages([]);
+      setPendingInterruptMessages([]);
+      pendingInterruptMessagesRef.current = [];
       return;
     }
-    setMessages(await listMessages(roomId));
+    setMessages(await listMessages(roomId, options));
+    setPendingInterruptMessages([]);
+    pendingInterruptMessagesRef.current = [];
   }, [roomId]);
 
   useEffect(() => {
@@ -50,24 +64,167 @@ export default function ChatPage() {
     fetchMessages();
   }, [fetchMessages]);
 
+  useEffect(() => {
+    streamingBufferRef.current = {};
+    streamingSnapshotRef.current = {};
+    toolEventsBufferRef.current = {};
+    toolEventsSnapshotRef.current = {};
+    pendingReplanAgentIdsRef.current.clear();
+    pendingInterruptMessagesRef.current = [];
+    setStreaming({});
+    setStreamingToolEvents({});
+    setPendingInterruptMessages([]);
+    if (flushFrameRef.current !== null) {
+      window.cancelAnimationFrame(flushFrameRef.current);
+      flushFrameRef.current = null;
+    }
+  }, [roomId]);
+
+  useEffect(
+    () => () => {
+      if (flushFrameRef.current !== null) {
+        window.cancelAnimationFrame(flushFrameRef.current);
+      }
+    },
+    [],
+  );
+
+  const flushStreamingBuffers = useCallback(() => {
+    flushFrameRef.current = null;
+    const textUpdates = streamingBufferRef.current;
+    const toolUpdates = toolEventsBufferRef.current;
+    streamingBufferRef.current = {};
+    toolEventsBufferRef.current = {};
+
+    if (Object.keys(textUpdates).length) {
+      setStreaming((prev) => {
+        const next = { ...prev };
+        Object.entries(textUpdates).forEach(([agentId, text]) => {
+          next[agentId] = `${next[agentId] ?? ''}${text}`;
+        });
+        return next;
+      });
+    }
+
+    if (Object.keys(toolUpdates).length) {
+      setStreamingToolEvents((prev) => {
+        const next = { ...prev };
+        Object.entries(toolUpdates).forEach(([agentId, events]) => {
+          next[agentId] = [...(next[agentId] ?? []), ...events];
+        });
+        return next;
+      });
+    }
+  }, []);
+
+  const scheduleStreamingFlush = useCallback(() => {
+    if (flushFrameRef.current !== null) {
+      return;
+    }
+    flushFrameRef.current = window.requestAnimationFrame(flushStreamingBuffers);
+  }, [flushStreamingBuffers]);
+
+  const appendFinalizedStreamMessage = useCallback((agentId: string) => {
+    if (!roomId) {
+      return;
+    }
+    const content = streamingSnapshotRef.current[agentId] ?? '';
+    const toolEvents = toolEventsSnapshotRef.current[agentId] ?? [];
+    if (!content.trim() && toolEvents.length === 0) {
+      return;
+    }
+    const agent = agentById.get(agentId);
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `local-agent-${agentId}-${Date.now()}`,
+        roomId,
+        senderType: 'AGENT',
+        senderId: agentId,
+        senderName: agent?.name ?? agentId,
+        senderAvatar: agent?.avatarUrl,
+        content,
+        toolEvents: toolEvents.length ? JSON.stringify(toolEvents) : undefined,
+        createTime: new Date().toISOString(),
+      },
+    ]);
+  }, [agentById, roomId]);
+
+  const movePendingInterruptIntoMessages = useCallback((agentId: string) => {
+    const moving = pendingInterruptMessagesRef.current.filter((message) => message.senderId === agentId);
+    if (!moving.length) {
+      return;
+    }
+    const nextPending = pendingInterruptMessagesRef.current.filter((message) => message.senderId !== agentId);
+    pendingInterruptMessagesRef.current = nextPending;
+    setMessages((current) => [...current, ...moving]);
+    setPendingInterruptMessages(nextPending);
+  }, []);
+
+  const clearStreamState = useCallback((agentId: string) => {
+    setStreaming((prev) => {
+      const next = { ...prev };
+      delete next[agentId];
+      return next;
+    });
+    setStreamingToolEvents((prev) => {
+      const next = { ...prev };
+      delete next[agentId];
+      return next;
+    });
+    delete streamingBufferRef.current[agentId];
+    delete streamingSnapshotRef.current[agentId];
+    delete toolEventsBufferRef.current[agentId];
+    delete toolEventsSnapshotRef.current[agentId];
+  }, []);
+
   const handleEvent = useCallback(
     (event: GraphNodeResponse) => {
+      if (event.type === 'agent_start') {
+        if (pendingReplanAgentIdsRef.current.has(event.agentId)) {
+          appendFinalizedStreamMessage(event.agentId);
+          movePendingInterruptIntoMessages(event.agentId);
+          pendingReplanAgentIdsRef.current.delete(event.agentId);
+        }
+        streamingBufferRef.current[event.agentId] = '';
+        streamingSnapshotRef.current[event.agentId] = '';
+        toolEventsBufferRef.current[event.agentId] = [];
+        toolEventsSnapshotRef.current[event.agentId] = [];
+        setStreaming((prev) => ({ ...prev, [event.agentId]: '' }));
+        setStreamingToolEvents((prev) => ({ ...prev, [event.agentId]: [] }));
+      }
       if (event.type === 'text_delta') {
         const text = typeof event.payload.text === 'string' ? event.payload.text : '';
-        setStreaming((prev) => ({ ...prev, [event.agentId]: `${prev[event.agentId] ?? ''}${text}` }));
+        streamingBufferRef.current[event.agentId] = `${streamingBufferRef.current[event.agentId] ?? ''}${text}`;
+        streamingSnapshotRef.current[event.agentId] = `${streamingSnapshotRef.current[event.agentId] ?? ''}${text}`;
+        scheduleStreamingFlush();
+      }
+      if (event.type === 'tool_use' || event.type === 'tool_result') {
+        toolEventsBufferRef.current[event.agentId] = [...(toolEventsBufferRef.current[event.agentId] ?? []), event];
+        toolEventsSnapshotRef.current[event.agentId] = [...(toolEventsSnapshotRef.current[event.agentId] ?? []), event];
+        scheduleStreamingFlush();
       }
       if (event.type === 'agent_end') {
+        flushStreamingBuffers();
+        if (pendingReplanAgentIdsRef.current.has(event.agentId)) {
+          appendFinalizedStreamMessage(event.agentId);
+          clearStreamState(event.agentId);
+          return;
+        }
         setTimeout(() => {
-          fetchMessages();
-          setStreaming((prev) => {
-            const next = { ...prev };
-            delete next[event.agentId];
-            return next;
-          });
+          fetchMessages({ silent: true }).catch(() => undefined);
+          clearStreamState(event.agentId);
         }, 300);
       }
     },
-    [fetchMessages],
+    [
+      appendFinalizedStreamMessage,
+      clearStreamState,
+      fetchMessages,
+      flushStreamingBuffers,
+      movePendingInterruptIntoMessages,
+      scheduleStreamingFlush,
+    ],
   );
 
   useSSE(roomId, handleEvent);
@@ -95,25 +252,53 @@ export default function ChatPage() {
     if (!roomId) {
       return;
     }
-    await interruptAgent(roomId, agentId, message);
+    pendingReplanAgentIdsRef.current.add(agentId);
+    const localMessage: ChatMessageVO = {
+      id: `local-interrupt-${agentId}-${Date.now()}`,
+      roomId,
+      senderType: 'USER',
+      senderId: agentId,
+      senderName: '\u6211',
+      content: message,
+      createTime: new Date().toISOString(),
+    };
+    pendingInterruptMessagesRef.current = [
+      ...pendingInterruptMessagesRef.current.filter((item) => item.senderId !== agentId),
+      localMessage,
+    ];
+    setPendingInterruptMessages(pendingInterruptMessagesRef.current);
+    try {
+      await interruptAgent(roomId, agentId, message);
+    } catch (error) {
+      pendingReplanAgentIdsRef.current.delete(agentId);
+      throw error;
+    }
   };
 
   const handleClearMessages = async () => {
-    if (!roomId || !confirm('确定清空当前聊天室的聊天记录？')) {
+    if (!roomId || !confirm('\u786e\u5b9a\u6e05\u7a7a\u5f53\u524d\u804a\u5929\u5ba4\u7684\u804a\u5929\u8bb0\u5f55\u5417\uff1f')) {
       return;
     }
     await clearMessages(roomId);
+    pendingReplanAgentIdsRef.current.clear();
+    pendingInterruptMessagesRef.current = [];
     setMessages([]);
     setStreaming({});
+    setStreamingToolEvents({});
+    setPendingInterruptMessages([]);
   };
 
   const handleDeleteRoom = async (id: string) => {
-    if (!confirm('确定删除当前聊天室及其全部消息、会话和工作目录吗？')) {
+    if (!confirm('\u786e\u5b9a\u5220\u9664\u5f53\u524d\u804a\u5929\u5ba4\u53ca\u5176\u5168\u90e8\u6d88\u606f\u3001\u4f1a\u8bdd\u548c\u5de5\u4f5c\u76ee\u5f55\u5417\uff1f')) {
       return;
     }
     await deleteChatRoom(id);
+    pendingReplanAgentIdsRef.current.clear();
+    pendingInterruptMessagesRef.current = [];
     setMessages([]);
     setStreaming({});
+    setStreamingToolEvents({});
+    setPendingInterruptMessages([]);
     await fetchRooms();
     if (roomId === id) {
       navigate('/console/chat');
@@ -135,6 +320,8 @@ export default function ChatPage() {
         agents={agents}
         messages={messages}
         streaming={streaming}
+        streamingToolEvents={streamingToolEvents}
+        pendingInterruptMessages={pendingInterruptMessages}
         onSend={handleSend}
         onClearMessages={handleClearMessages}
         onInterrupt={handleInterrupt}

@@ -22,6 +22,8 @@ import com.hh.ai.chat.dao.entity.ChatMessageDO;
 import com.hh.ai.chat.dao.mapper.ChatMessageMapper;
 import com.hh.ai.chat.service.RoomSseHub;
 import com.hh.ai.config.WorkspaceProperties;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEndEvent;
 import io.agentscope.core.event.AgentEvent;
@@ -41,12 +43,16 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Base64;
 import java.util.Comparator;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import reactor.core.Disposable;
 
 @Slf4j
 @Component
@@ -54,6 +60,7 @@ import java.util.stream.Stream;
 public class AgentEngine {
 
     private static final Pattern SAFE_FILENAME_PATTERN = Pattern.compile("^[a-zA-Z0-9_\\-.]+$");
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private final AgentBuilder agentBuilder;
     private final SseAdapter sseAdapter;
@@ -62,7 +69,7 @@ public class AgentEngine {
     private final WorkspaceProperties workspaceProperties;
     private final AgentStateStore agentStateStore;
     private final Map<String, HarnessAgent> agents = new ConcurrentHashMap<>();
-    private final Map<String, String> pendingInterventions = new ConcurrentHashMap<>();
+    private final Map<String, ActiveStream> activeStreams = new ConcurrentHashMap<>();
 
     public void executeStream(String roomId, AgentDO agent, String input) {
         String cacheKey = cacheKey(roomId, agent.getId());
@@ -71,13 +78,15 @@ public class AgentEngine {
                 .sessionId(roomId)
                 .userId(agent.getUserId())
                 .build();
-        String message = consumeIntervention(cacheKey, input);
+        String message = input;
         StringBuilder replyBuffer = new StringBuilder();
+        List<GraphNodeResponse> toolEvents = new ArrayList<>();
         AtomicBoolean persisted = new AtomicBoolean(false);
+        AtomicReference<ActiveStream> currentStream = new AtomicReference<>();
 
-        harnessAgent.streamEvents(new UserMessage(message), context)
-                .doOnNext(event -> collectReply(roomId, agent, event, replyBuffer, persisted))
-                .doOnComplete(() -> persistReply(roomId, agent, replyBuffer, persisted))
+        Disposable subscription = harnessAgent.streamEvents(new UserMessage(message), context)
+                .doOnNext(event -> collectReply(roomId, agent, event, replyBuffer, toolEvents, persisted))
+                .doOnComplete(() -> persistReply(roomId, agent, replyBuffer, toolEvents, persisted))
                 .map(event -> sseAdapter.toResponse(agent, event))
                 .doOnError(ex -> log.warn("Agent stream failed. roomId={}, agentId={}", roomId, agent.getId(), ex))
                 .onErrorResume(ex -> {
@@ -88,21 +97,86 @@ public class AgentEngine {
                             Map.of("message", ex.getMessage() == null ? "Agent execution failed" : ex.getMessage())));
                     return reactor.core.publisher.Mono.empty();
                 })
+                .doFinally(ignored -> {
+                    ActiveStream activeStream = currentStream.get();
+                    if (activeStream != null) {
+                        activeStreams.remove(cacheKey, activeStream);
+                    }
+                })
                 .subscribe(response -> roomSseHub.emit(roomId, response));
+        ActiveStream activeStream = new ActiveStream(roomId, agent, subscription, replyBuffer, toolEvents, persisted);
+        currentStream.set(activeStream);
+        if (!subscription.isDisposed()) {
+            ActiveStream previous = activeStreams.put(cacheKey, activeStream);
+            if (previous != null && !previous.subscription().isDisposed()) {
+                previous.subscription().dispose();
+            }
+            if (subscription.isDisposed()) {
+                activeStreams.remove(cacheKey, activeStream);
+            }
+        }
     }
 
     public void interrupt(String roomId, String agentId, String message) {
         String cacheKey = cacheKey(roomId, agentId);
-        pendingInterventions.put(cacheKey, message == null ? "" : message);
+        emitInterruptEvent(roomId, agentId, message);
+        HarnessAgent harnessAgent = agents.get(cacheKey);
+        if (harnessAgent != null) {
+            harnessAgent.interrupt(new UserMessage(message == null ? "" : message));
+        }
+    }
+
+    public void interruptAndReplan(String roomId, AgentDO agent, String message) {
+        interruptAndReplan(roomId, agent, message, agent.getUserId());
+    }
+
+    public void interruptAndReplan(String roomId, AgentDO agent, String message, String userId) {
+        String cacheKey = cacheKey(roomId, agent.getId());
+        emitInterruptEvent(roomId, agent.getId(), message);
+        ActiveStream activeStream = activeStreams.remove(cacheKey);
+        if (activeStream != null) {
+            persistReply(activeStream.roomId(), activeStream.agent(), activeStream.replyBuffer(),
+                    activeStream.toolEvents(), activeStream.persisted());
+            if (!activeStream.subscription().isDisposed()) {
+                activeStream.subscription().dispose();
+            }
+        }
+        HarnessAgent staleAgent = agents.remove(cacheKey);
+        if (staleAgent != null) {
+            closeAgentAsync(staleAgent, roomId, agent.getId());
+        }
+        persistUserIntervention(roomId, userId, message);
+        executeStream(roomId, agent, interventionInput(message));
+    }
+
+    private void emitInterruptEvent(String roomId, String agentId, String message) {
         roomSseHub.emit(roomId, new GraphNodeResponse(
                 "system",
                 agentId,
                 "",
                 Map.of("message", message == null ? "" : message)));
-        HarnessAgent harnessAgent = agents.get(cacheKey);
-        if (harnessAgent != null) {
-            harnessAgent.interrupt(new UserMessage(message == null ? "" : message));
+    }
+
+    private void closeAgentAsync(HarnessAgent harnessAgent, String roomId, String agentId) {
+        CompletableFuture.runAsync(() -> {
+            try {
+                harnessAgent.close();
+            } catch (Exception ex) {
+                log.warn("Failed to close interrupted agent. roomId={}, agentId={}", roomId, agentId, ex);
+            }
+        });
+    }
+
+    private void persistUserIntervention(String roomId, String userId, String message) {
+        if (!StringUtils.hasText(message)) {
+            return;
         }
+        chatMessageMapper.insert(ChatMessageDO.builder()
+                .roomId(roomId)
+                .senderType("USER")
+                .senderId(userId)
+                .content(message)
+                .build());
     }
 
     public void clearSessions(String roomId, List<AgentDO> roomAgents) {
@@ -121,7 +195,10 @@ public class AgentEngine {
             if (remove != null) {
                 remove.close();
             }
-            pendingInterventions.remove(cacheKey);
+            ActiveStream activeStream = activeStreams.remove(cacheKey);
+            if (activeStream != null && !activeStream.subscription().isDisposed()) {
+                activeStream.subscription().dispose();
+            }
             deleteSessionFiles(roomId, agent);
         });
     }
@@ -226,33 +303,51 @@ public class AgentEngine {
                 .encodeToString(segment.getBytes(StandardCharsets.UTF_8));
     }
 
-    private String consumeIntervention(String cacheKey, String input) {
-        String intervention = pendingInterventions.remove(cacheKey);
-        if (!StringUtils.hasText(intervention)) {
-            return input;
-        }
-        return "User intervention: " + intervention + "\n\nOriginal request: " + input;
-    }
-
     private String cacheKey(String roomId, String agentId) {
         return roomId + ":" + agentId;
     }
 
-    private void collectReply(String roomId, AgentDO agent, AgentEvent event, StringBuilder replyBuffer, AtomicBoolean persisted) {
+    private String interventionInput(String message) {
+        return """
+                Mid-run user intervention:
+                %s
+
+                Re-evaluate the current conversation and your current work from this latest user message. If earlier requirements conflict with this intervention, follow the intervention. Restart or adjust the plan as needed before continuing.
+                """.formatted(message == null ? "" : message);
+    }
+
+    private void collectReply(String roomId, AgentDO agent, AgentEvent event, StringBuilder replyBuffer,
+                              List<GraphNodeResponse> toolEvents, AtomicBoolean persisted) {
         if (event instanceof TextBlockDeltaEvent deltaEvent && StringUtils.hasText(deltaEvent.getDelta())) {
-            replyBuffer.append(deltaEvent.getDelta());
+            synchronized (replyBuffer) {
+                replyBuffer.append(deltaEvent.getDelta());
+            }
+        }
+        GraphNodeResponse response = sseAdapter.toResponse(agent, event);
+        if ("tool_use".equals(response.type()) || "tool_result".equals(response.type())) {
+            synchronized (toolEvents) {
+                toolEvents.add(response);
+            }
         }
         if (event instanceof AgentEndEvent) {
-            persistReply(roomId, agent, replyBuffer, persisted);
+            persistReply(roomId, agent, replyBuffer, toolEvents, persisted);
         }
     }
 
-    private void persistReply(String roomId, AgentDO agent, StringBuilder replyBuffer, AtomicBoolean persisted) {
+    private void persistReply(String roomId, AgentDO agent, StringBuilder replyBuffer,
+                              List<GraphNodeResponse> toolEvents, AtomicBoolean persisted) {
         if (!persisted.compareAndSet(false, true)) {
             return;
         }
-        String content = replyBuffer.toString();
-        if (!StringUtils.hasText(content)) {
+        String content;
+        synchronized (replyBuffer) {
+            content = replyBuffer.toString();
+        }
+        List<GraphNodeResponse> savedToolEvents;
+        synchronized (toolEvents) {
+            savedToolEvents = List.copyOf(toolEvents);
+        }
+        if (!StringUtils.hasText(content) && savedToolEvents.isEmpty()) {
             return;
         }
         chatMessageMapper.insert(ChatMessageDO.builder()
@@ -260,6 +355,23 @@ public class AgentEngine {
                 .senderType("AGENT")
                 .senderId(agent.getId())
                 .content(content)
+                .toolEvents(writeToolEvents(savedToolEvents))
                 .build());
+    }
+
+    private String writeToolEvents(List<GraphNodeResponse> toolEvents) {
+        if (toolEvents == null || toolEvents.isEmpty()) {
+            return null;
+        }
+        try {
+            return OBJECT_MAPPER.writeValueAsString(toolEvents);
+        } catch (JsonProcessingException ex) {
+            log.warn("Failed to serialize agent tool events", ex);
+            return null;
+        }
+    }
+
+    private record ActiveStream(String roomId, AgentDO agent, Disposable subscription, StringBuilder replyBuffer,
+                                List<GraphNodeResponse> toolEvents, AtomicBoolean persisted) {
     }
 }

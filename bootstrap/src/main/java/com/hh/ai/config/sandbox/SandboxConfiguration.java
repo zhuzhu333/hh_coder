@@ -29,8 +29,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.redisson.Redisson;
 import org.redisson.api.RedissonClient;
 import org.redisson.config.Config;
+import org.redisson.config.SingleServerConfig;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.autoconfigure.data.redis.RedisProperties;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -41,6 +43,33 @@ import java.nio.file.Path;
 public class SandboxConfiguration {
 
     private final SandboxProperties props;
+
+    @Value("${agentscope.redis.connection-minimum-idle-size:1}")
+    private int redisConnectionMinimumIdleSize;
+
+    @Value("${agentscope.redis.connection-pool-size:8}")
+    private int redisConnectionPoolSize;
+
+    @Value("${agentscope.redis.subscription-connection-minimum-idle-size:1}")
+    private int redisSubscriptionConnectionMinimumIdleSize;
+
+    @Value("${agentscope.redis.subscription-connection-pool-size:4}")
+    private int redisSubscriptionConnectionPoolSize;
+
+    @Value("${agentscope.redis.connect-timeout:3000}")
+    private int redisConnectTimeout;
+
+    @Value("${agentscope.redis.timeout:3000}")
+    private int redisTimeout;
+
+    @Value("${agentscope.redis.retry-attempts:2}")
+    private int redisRetryAttempts;
+
+    @Value("${agentscope.redis.retry-interval:1000}")
+    private int redisRetryInterval;
+
+    @Value("${agentscope.redis.dns-monitoring-interval:-1}")
+    private long redisDnsMonitoringInterval;
 
     public SandboxConfiguration(SandboxProperties props) {
         this.props = props;
@@ -111,7 +140,7 @@ public class SandboxConfiguration {
 
         config.useSingleServer()
                 .setAddress("redis://" + host + ":" + port)
-                .setDatabase(database);
+                .setDatabase(database).setDnsMonitoringInterval(-1);
 
         if (password != null && !password.isEmpty()) {
             config.setPassword(password);
