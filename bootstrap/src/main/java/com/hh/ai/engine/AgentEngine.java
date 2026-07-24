@@ -34,6 +34,7 @@ import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.harness.agent.HarnessAgent;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
@@ -154,6 +155,17 @@ public class AgentEngine {
                 .forEach(cacheKey -> evictCacheKey(cacheKey, roomIdFromCacheKey(cacheKey, suffix), agentId));
     }
 
+    @Scheduled(fixedDelayString = "${hh.agent.cleanup-interval:PT5M}")
+    public void cleanupIdleAgents() {
+        long cutoffMillis = System.currentTimeMillis() - agentRuntimeProperties.normalizedIdleTtl().toMillis();
+        lastAccessTimes.forEach((cacheKey, lastAccessTime) -> {
+            if (lastAccessTime.get() > cutoffMillis || activeStreams.containsKey(cacheKey)) {
+                return;
+            }
+            evictCacheKey(cacheKey, roomIdFromCacheKey(cacheKey), agentIdFromCacheKey(cacheKey));
+        });
+    }
+
     private HarnessAgent agentFor(String roomId, AgentDO agent) {
         String cacheKey = cacheKey(roomId, agent.getId());
         try {
@@ -266,6 +278,16 @@ public class AgentEngine {
             return "";
         }
         return cacheKey.substring(0, cacheKey.length() - suffix.length());
+    }
+
+    private String roomIdFromCacheKey(String cacheKey) {
+        int separator = cacheKey.indexOf(':');
+        return separator < 0 ? "" : cacheKey.substring(0, separator);
+    }
+
+    private String agentIdFromCacheKey(String cacheKey) {
+        int separator = cacheKey.indexOf(':');
+        return separator < 0 ? "" : cacheKey.substring(separator + 1);
     }
 
     private void replanAfterInterruptAsync(String cacheKey, long replanVersion, String roomId, AgentDO agent,

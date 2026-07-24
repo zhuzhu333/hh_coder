@@ -540,6 +540,36 @@ class AgentEngineTest {
     }
 
     @Test
+    void cleanupIdleAgentsEvictsExpiredCachedAgents() throws Exception {
+        AgentBuilder agentBuilder = mock(AgentBuilder.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        HarnessAgent firstAgent = mock(HarnessAgent.class);
+        HarnessAgent secondAgent = mock(HarnessAgent.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
+        AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
+        when(agentBuilder.build(agent, "room-1")).thenReturn(firstAgent, secondAgent);
+        when(firstAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(Flux.just(new AgentEndEvent("reply-1")));
+        when(secondAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(Flux.just(new AgentEndEvent("reply-2")));
+        AgentEngine engine = new AgentEngine(
+                agentBuilder,
+                new SseAdapter(),
+                roomSseHub,
+                messageMapper,
+                new WorkspaceProperties(workspaceRoot.toString()),
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMillis(1), Duration.ofMinutes(5)));
+
+        engine.executeStream("room-1", agent, "hi");
+        Thread.sleep(20);
+        engine.cleanupIdleAgents();
+        engine.executeStream("room-1", agent, "hi again");
+
+        verify(firstAgent).close();
+        verify(agentBuilder, times(2)).build(agent, "room-1");
+    }
+
+    @Test
     void clearSessionsDeletesConfiguredStateStoreEvenWhenAgentIsNotCached() {
         AgentBuilder agentBuilder = mock(AgentBuilder.class);
         RoomSseHub roomSseHub = mock(RoomSseHub.class);
