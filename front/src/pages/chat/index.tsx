@@ -10,6 +10,7 @@ import {
   listMessages,
   sendMessage,
   updateRoomAgents,
+  warmupChatRoom,
   type ChatMessageVO,
   type ChatRoomVO,
 } from '../../api/chat-room';
@@ -63,6 +64,13 @@ export default function ChatPage() {
   useEffect(() => {
     fetchMessages();
   }, [fetchMessages]);
+
+  useEffect(() => {
+    if (!roomId) {
+      return;
+    }
+    warmupChatRoom(roomId).catch(() => undefined);
+  }, [roomId]);
 
   useEffect(() => {
     streamingBufferRef.current = {};

@@ -34,6 +34,12 @@ export async function updateRoomAgents(roomId: string, agentIds: string[]) {
   await client.put(`/chat-rooms/${roomId}/agents`, { agentIds });
 }
 
+export async function warmupChatRoom(roomId: string) {
+  await client.post(`/chat-rooms/${roomId}/warmup`, undefined, {
+    headers: { [SILENT_ERROR_HEADER]: '1' },
+  });
+}
+
 export async function listMessages(roomId: string, options?: { silent?: boolean }) {
   const res = await client.get(`/chat-rooms/${roomId}/messages`, {
     timeout: 30000,
