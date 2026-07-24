@@ -20,6 +20,7 @@ import com.hh.ai.agent.dao.entity.AgentDO;
 import com.hh.ai.chat.dao.entity.ChatMessageDO;
 import com.hh.ai.chat.dao.mapper.ChatMessageMapper;
 import com.hh.ai.chat.service.RoomSseHub;
+import com.hh.ai.config.AgentRuntimeProperties;
 import com.hh.ai.config.WorkspaceProperties;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEndEvent;
@@ -37,15 +38,21 @@ import org.mockito.ArgumentCaptor;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 
+import java.time.Duration;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -73,7 +80,8 @@ class AgentEngineTest {
                 roomSseHub,
                 messageMapper,
                 new WorkspaceProperties(workspaceRoot.toString()),
-                stateStore);
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
 
         engine.executeStream("room-1", agent, "hi");
 
@@ -105,7 +113,8 @@ class AgentEngineTest {
                 roomSseHub,
                 messageMapper,
                 new WorkspaceProperties(workspaceRoot.toString()),
-                stateStore);
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
 
         engine.executeStream("room-1", agent, "write html");
 
@@ -115,6 +124,69 @@ class AgentEngineTest {
                 .contains("tool_use")
                 .contains("write_file")
                 .contains("created output/index.html");
+    }
+
+    @Test
+    void warmupBuildsAgentBeforeFirstMessageAndSendReusesIt() {
+        AgentBuilder agentBuilder = mock(AgentBuilder.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        HarnessAgent harnessAgent = mock(HarnessAgent.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
+        AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
+        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(Flux.just(new AgentEndEvent("reply-1")));
+        AgentEngine engine = new AgentEngine(
+                agentBuilder,
+                new SseAdapter(),
+                roomSseHub,
+                messageMapper,
+                new WorkspaceProperties(workspaceRoot.toString()),
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
+
+        engine.warmup("room-1", List.of(agent));
+        verify(agentBuilder, timeout(1000).times(1)).build(agent, "room-1");
+        engine.executeStream("room-1", agent, "hi");
+
+        verify(agentBuilder, times(1)).build(agent, "room-1");
+        verify(harnessAgent).streamEvents(any(Msg.class), any(RuntimeContext.class));
+    }
+
+    @Test
+    void concurrentWarmupAndSendBuildOnlyOneAgent() throws Exception {
+        AgentBuilder agentBuilder = mock(AgentBuilder.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        HarnessAgent harnessAgent = mock(HarnessAgent.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
+        AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
+        CountDownLatch buildStarted = new CountDownLatch(1);
+        CountDownLatch releaseBuild = new CountDownLatch(1);
+        when(agentBuilder.build(agent, "room-1")).thenAnswer(invocation -> {
+            buildStarted.countDown();
+            assertThat(releaseBuild.await(1, TimeUnit.SECONDS)).isTrue();
+            return harnessAgent;
+        });
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(Flux.just(new AgentEndEvent("reply-1")));
+        AgentEngine engine = new AgentEngine(
+                agentBuilder,
+                new SseAdapter(),
+                roomSseHub,
+                messageMapper,
+                new WorkspaceProperties(workspaceRoot.toString()),
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
+
+        engine.warmup("room-1", agent);
+        assertThat(buildStarted.await(1, TimeUnit.SECONDS)).isTrue();
+        CompletableFuture<Void> send = CompletableFuture.runAsync(() -> engine.executeStream("room-1", agent, "hi"));
+        releaseBuild.countDown();
+        send.get(1, TimeUnit.SECONDS);
+
+        verify(agentBuilder, times(1)).build(agent, "room-1");
     }
 
     @Test
@@ -133,7 +205,8 @@ class AgentEngineTest {
                 roomSseHub,
                 messageMapper,
                 new WorkspaceProperties(workspaceRoot.toString()),
-                stateStore);
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
 
         engine.interrupt("room-1", "agent-1", "background should be blue");
         engine.executeStream("room-1", agent, "continue button work");
@@ -162,7 +235,8 @@ class AgentEngineTest {
                 roomSseHub,
                 messageMapper,
                 new WorkspaceProperties(workspaceRoot.toString()),
-                stateStore);
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
 
         engine.executeStream("room-1", agent, "Japan trip plan");
 
@@ -171,13 +245,13 @@ class AgentEngineTest {
         activeStream.tryEmitNext(new TextBlockDeltaEvent("reply-1", "block-1", "Japan draft"));
         engine.interruptAndReplan("room-1", agent, "I meant Argentina trip plan");
 
-        verify(harnessAgent, times(2)).streamEvents(any(Msg.class), any(RuntimeContext.class));
+        verify(harnessAgent, timeout(1000).times(2)).streamEvents(any(Msg.class), any(RuntimeContext.class));
         ArgumentCaptor<Msg> msgCaptor = ArgumentCaptor.forClass(Msg.class);
-        verify(harnessAgent, times(2)).streamEvents(msgCaptor.capture(), any(RuntimeContext.class));
+        verify(harnessAgent, timeout(1000).times(2)).streamEvents(msgCaptor.capture(), any(RuntimeContext.class));
         assertThat(msgCaptor.getAllValues().get(1).getTextContent()).contains("Argentina trip plan");
 
         ArgumentCaptor<ChatMessageDO> messageCaptor = ArgumentCaptor.forClass(ChatMessageDO.class);
-        verify(messageMapper, times(2)).insert(messageCaptor.capture());
+        verify(messageMapper, timeout(1000).times(2)).insert(messageCaptor.capture());
         assertThat(messageCaptor.getAllValues().get(0).getSenderType()).isEqualTo("AGENT");
         assertThat(messageCaptor.getAllValues().get(0).getContent()).isEqualTo("Japan draft");
         assertThat(messageCaptor.getAllValues().get(1).getSenderType()).isEqualTo("USER");
@@ -203,14 +277,15 @@ class AgentEngineTest {
                 roomSseHub,
                 messageMapper,
                 new WorkspaceProperties(workspaceRoot.toString()),
-                stateStore);
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
 
         engine.executeStream("room-1", agent, "Japan trip plan");
         engine.interruptAndReplan("room-1", agent, "I meant Argentina trip plan");
 
-        verify(agentBuilder, times(2)).build(agent, "room-1");
+        verify(agentBuilder, timeout(1000).times(2)).build(agent, "room-1");
         ArgumentCaptor<Msg> captor = ArgumentCaptor.forClass(Msg.class);
-        verify(rebuiltAgent).streamEvents(captor.capture(), any(RuntimeContext.class));
+        verify(rebuiltAgent, timeout(1000)).streamEvents(captor.capture(), any(RuntimeContext.class));
         assertThat(captor.getValue().getTextContent()).contains("Argentina trip plan");
     }
 
@@ -237,7 +312,8 @@ class AgentEngineTest {
                 roomSseHub,
                 messageMapper,
                 new WorkspaceProperties(workspaceRoot.toString()),
-                stateStore);
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
 
         engine.executeStream("room-1", agent, "Japan trip plan");
         long start = System.nanoTime();
@@ -245,10 +321,92 @@ class AgentEngineTest {
         long elapsedMillis = (System.nanoTime() - start) / 1_000_000;
 
         assertThat(elapsedMillis).isLessThan(1000);
-        verify(agentBuilder, times(2)).build(agent, "room-1");
+        verify(agentBuilder, timeout(1000).times(2)).build(agent, "room-1");
         ArgumentCaptor<Msg> captor = ArgumentCaptor.forClass(Msg.class);
-        verify(rebuiltAgent).streamEvents(captor.capture(), any(RuntimeContext.class));
+        verify(rebuiltAgent, timeout(1000)).streamEvents(captor.capture(), any(RuntimeContext.class));
         assertThat(captor.getValue().getTextContent()).contains("Argentina trip plan");
+    }
+
+    @Test
+    void interruptAndReplanDoesNotWaitForRestartStreamToStart() throws Exception {
+        AgentBuilder agentBuilder = mock(AgentBuilder.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        HarnessAgent harnessAgent = mock(HarnessAgent.class);
+        HarnessAgent rebuiltAgent = mock(HarnessAgent.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
+        AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
+        Sinks.Many<AgentEvent> activeStream = Sinks.many().unicast().onBackpressureBuffer();
+        CountDownLatch restartStarted = new CountDownLatch(1);
+        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent, rebuiltAgent);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(activeStream.asFlux());
+        doAnswer(invocation -> {
+            restartStarted.countDown();
+            Thread.sleep(1200);
+            return Flux.just(new AgentEndEvent("reply-2"));
+        }).when(rebuiltAgent).streamEvents(any(Msg.class), any(RuntimeContext.class));
+        AgentEngine engine = new AgentEngine(
+                agentBuilder,
+                new SseAdapter(),
+                roomSseHub,
+                messageMapper,
+                new WorkspaceProperties(workspaceRoot.toString()),
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
+
+        engine.executeStream("room-1", agent, "Japan trip plan");
+        long start = System.nanoTime();
+        engine.interruptAndReplan("room-1", agent, "I meant Argentina trip plan");
+        long elapsedMillis = (System.nanoTime() - start) / 1_000_000;
+
+        assertThat(elapsedMillis).isLessThan(1000);
+        assertThat(restartStarted.await(1, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void rapidInterruptsOnlyStartLatestRestart() throws Exception {
+        AgentBuilder agentBuilder = mock(AgentBuilder.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        HarnessAgent harnessAgent = mock(HarnessAgent.class);
+        HarnessAgent latestAgent = mock(HarnessAgent.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
+        AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
+        Sinks.Many<AgentEvent> activeStream = Sinks.many().unicast().onBackpressureBuffer();
+        CountDownLatch firstPersistStarted = new CountDownLatch(1);
+        CountDownLatch releaseFirstPersist = new CountDownLatch(1);
+        AtomicInteger insertCount = new AtomicInteger();
+        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent, latestAgent);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(activeStream.asFlux());
+        when(latestAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(Flux.just(new AgentEndEvent("reply-2")));
+        doAnswer(invocation -> {
+            if (insertCount.incrementAndGet() == 1) {
+                firstPersistStarted.countDown();
+                assertThat(releaseFirstPersist.await(1, TimeUnit.SECONDS)).isTrue();
+            }
+            return null;
+        }).when(messageMapper).insert(any(ChatMessageDO.class));
+        AgentEngine engine = new AgentEngine(
+                agentBuilder,
+                new SseAdapter(),
+                roomSseHub,
+                messageMapper,
+                new WorkspaceProperties(workspaceRoot.toString()),
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
+
+        engine.executeStream("room-1", agent, "Japan trip plan");
+        engine.interruptAndReplan("room-1", agent, "first intervention");
+        assertThat(firstPersistStarted.await(1, TimeUnit.SECONDS)).isTrue();
+        engine.interruptAndReplan("room-1", agent, "second intervention");
+        releaseFirstPersist.countDown();
+
+        ArgumentCaptor<Msg> captor = ArgumentCaptor.forClass(Msg.class);
+        verify(latestAgent, timeout(1000).times(1)).streamEvents(captor.capture(), any(RuntimeContext.class));
+        assertThat(captor.getValue().getTextContent()).contains("second intervention");
+        assertThat(captor.getValue().getTextContent()).doesNotContain("first intervention");
+        verify(agentBuilder, timeout(1000).times(2)).build(agent, "room-1");
     }
 
     @Test
@@ -296,7 +454,8 @@ class AgentEngineTest {
                 roomSseHub,
                 messageMapper,
                 new WorkspaceProperties(workspaceRoot.toString()),
-                stateStore);
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
         engine.executeStream("room-1", agent, "hi");
 
         String previousStateHome = System.getProperty("agentscope.state.home");
@@ -334,7 +493,8 @@ class AgentEngineTest {
                 roomSseHub,
                 messageMapper,
                 new WorkspaceProperties(workspaceRoot.toString()),
-                stateStore);
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
 
         engine.clearSessions("room-1", List.of(agent));
 

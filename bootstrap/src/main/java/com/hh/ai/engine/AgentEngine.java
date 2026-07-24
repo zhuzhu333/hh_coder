@@ -21,6 +21,7 @@ import com.hh.ai.chat.controller.vo.GraphNodeResponse;
 import com.hh.ai.chat.dao.entity.ChatMessageDO;
 import com.hh.ai.chat.dao.mapper.ChatMessageMapper;
 import com.hh.ai.chat.service.RoomSseHub;
+import com.hh.ai.config.AgentRuntimeProperties;
 import com.hh.ai.config.WorkspaceProperties;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -50,6 +51,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import reactor.core.Disposable;
@@ -68,12 +70,16 @@ public class AgentEngine {
     private final ChatMessageMapper chatMessageMapper;
     private final WorkspaceProperties workspaceProperties;
     private final AgentStateStore agentStateStore;
+    private final AgentRuntimeProperties agentRuntimeProperties;
     private final Map<String, HarnessAgent> agents = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<HarnessAgent>> agentBuilds = new ConcurrentHashMap<>();
     private final Map<String, ActiveStream> activeStreams = new ConcurrentHashMap<>();
+    private final Map<String, AtomicLong> replanVersions = new ConcurrentHashMap<>();
+    private final Map<String, AtomicLong> lastAccessTimes = new ConcurrentHashMap<>();
 
     public void executeStream(String roomId, AgentDO agent, String input) {
         String cacheKey = cacheKey(roomId, agent.getId());
-        HarnessAgent harnessAgent = agents.computeIfAbsent(cacheKey, ignored -> agentBuilder.build(agent, roomId));
+        HarnessAgent harnessAgent = agentFor(roomId, agent);
         RuntimeContext context = RuntimeContext.builder()
                 .sessionId(roomId)
                 .userId(agent.getUserId())
@@ -117,6 +123,59 @@ public class AgentEngine {
         }
     }
 
+    public void warmup(String roomId, List<AgentDO> roomAgents) {
+        if (roomAgents == null || roomAgents.isEmpty()) {
+            return;
+        }
+        roomAgents.forEach(agent -> warmup(roomId, agent));
+    }
+
+    public void warmup(String roomId, AgentDO agent) {
+        String cacheKey = cacheKey(roomId, agent.getId());
+        agentBuildFuture(cacheKey, roomId, agent);
+    }
+
+    private HarnessAgent agentFor(String roomId, AgentDO agent) {
+        String cacheKey = cacheKey(roomId, agent.getId());
+        try {
+            HarnessAgent harnessAgent = agentBuildFuture(cacheKey, roomId, agent).join();
+            touch(cacheKey);
+            return harnessAgent;
+        } catch (RuntimeException ex) {
+            agentBuilds.remove(cacheKey);
+            agents.remove(cacheKey);
+            throw ex;
+        }
+    }
+
+    private CompletableFuture<HarnessAgent> agentBuildFuture(String cacheKey, String roomId, AgentDO agent) {
+        HarnessAgent existing = agents.get(cacheKey);
+        if (existing != null) {
+            touch(cacheKey);
+            return CompletableFuture.completedFuture(existing);
+        }
+        return agentBuilds.computeIfAbsent(cacheKey, ignored -> CompletableFuture.supplyAsync(() -> {
+            HarnessAgent built = agentBuilder.build(agent, roomId);
+            agents.put(cacheKey, built);
+            touch(cacheKey);
+            return built;
+        }).whenComplete((built, ex) -> {
+            agentBuilds.remove(cacheKey);
+            if (ex != null) {
+                log.warn("Failed to warm up agent. roomId={}, agentId={}", roomId, agent.getId(), ex);
+                roomSseHub.emit(roomId, new GraphNodeResponse(
+                        "error",
+                        agent.getId(),
+                        agent.getName(),
+                        Map.of("message", "Failed to warm up agent")));
+            }
+        }));
+    }
+
+    private void touch(String cacheKey) {
+        lastAccessTimes.computeIfAbsent(cacheKey, ignored -> new AtomicLong()).set(System.currentTimeMillis());
+    }
+
     public void interrupt(String roomId, String agentId, String message) {
         String cacheKey = cacheKey(roomId, agentId);
         emitInterruptEvent(roomId, agentId, message);
@@ -132,11 +191,10 @@ public class AgentEngine {
 
     public void interruptAndReplan(String roomId, AgentDO agent, String message, String userId) {
         String cacheKey = cacheKey(roomId, agent.getId());
+        long replanVersion = replanVersions.computeIfAbsent(cacheKey, ignored -> new AtomicLong()).incrementAndGet();
         emitInterruptEvent(roomId, agent.getId(), message);
         ActiveStream activeStream = activeStreams.remove(cacheKey);
         if (activeStream != null) {
-            persistReply(activeStream.roomId(), activeStream.agent(), activeStream.replyBuffer(),
-                    activeStream.toolEvents(), activeStream.persisted());
             if (!activeStream.subscription().isDisposed()) {
                 activeStream.subscription().dispose();
             }
@@ -145,8 +203,7 @@ public class AgentEngine {
         if (staleAgent != null) {
             closeAgentAsync(staleAgent, roomId, agent.getId());
         }
-        persistUserIntervention(roomId, userId, message);
-        executeStream(roomId, agent, interventionInput(message));
+        replanAfterInterruptAsync(cacheKey, replanVersion, roomId, agent, message, userId, activeStream);
     }
 
     private void emitInterruptEvent(String roomId, String agentId, String message) {
@@ -165,6 +222,40 @@ public class AgentEngine {
                 log.warn("Failed to close interrupted agent. roomId={}, agentId={}", roomId, agentId, ex);
             }
         });
+    }
+
+    private void replanAfterInterruptAsync(String cacheKey, long replanVersion, String roomId, AgentDO agent,
+                                           String message, String userId, ActiveStream activeStream) {
+        CompletableFuture.runAsync(() -> {
+            if (!isLatestReplan(cacheKey, replanVersion)) {
+                return;
+            }
+            if (activeStream != null) {
+                persistReply(activeStream.roomId(), activeStream.agent(), activeStream.replyBuffer(),
+                        activeStream.toolEvents(), activeStream.persisted());
+            }
+            if (!isLatestReplan(cacheKey, replanVersion)) {
+                return;
+            }
+            persistUserIntervention(roomId, userId, message);
+            if (!isLatestReplan(cacheKey, replanVersion)) {
+                return;
+            }
+            executeStream(roomId, agent, interventionInput(message));
+        }).exceptionally(ex -> {
+            log.warn("Failed to restart interrupted agent. roomId={}, agentId={}", roomId, agent.getId(), ex);
+            roomSseHub.emit(roomId, new GraphNodeResponse(
+                    "error",
+                    agent.getId(),
+                    agent.getName(),
+                    Map.of("message", "Failed to restart interrupted agent")));
+            return null;
+        });
+    }
+
+    private boolean isLatestReplan(String cacheKey, long replanVersion) {
+        AtomicLong latestVersion = replanVersions.get(cacheKey);
+        return latestVersion != null && latestVersion.get() == replanVersion;
     }
 
     private void persistUserIntervention(String roomId, String userId, String message) {
@@ -199,6 +290,7 @@ public class AgentEngine {
             if (activeStream != null && !activeStream.subscription().isDisposed()) {
                 activeStream.subscription().dispose();
             }
+            replanVersions.remove(cacheKey);
             deleteSessionFiles(roomId, agent);
         });
     }
