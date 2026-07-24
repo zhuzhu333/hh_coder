@@ -123,6 +123,36 @@ class ChatRoomServiceImplTest {
     }
 
     @Test
+    void warmupDelegatesInvitedAgentsToAgentEngine() {
+        UserContext.set(LoginUser.builder().userId("user-1").username("alice").role("user").build());
+        ChatRoomMapper roomMapper = mock(ChatRoomMapper.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        AgentService agentService = mock(AgentService.class);
+        AgentEngine agentEngine = mock(AgentEngine.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        when(roomMapper.selectOne(any())).thenReturn(ChatRoomDO.builder()
+                .id("room-1")
+                .ownerId("user-1")
+                .title("Website")
+                .agentIds("[\"agent-1\"]")
+                .deleted(0)
+                .build());
+        AgentDO agent = AgentDO.builder().id("agent-1").name("Builder").userId("user-1").build();
+        when(agentService.listOwnedByIds(List.of("agent-1"))).thenReturn(List.of(agent));
+        ChatRoomServiceImpl service = new ChatRoomServiceImpl(
+                roomMapper,
+                messageMapper,
+                agentService,
+                agentEngine,
+                roomSseHub,
+                new WorkspaceProperties(workspaceRoot.toString()));
+
+        service.warmup("room-1");
+
+        verify(agentEngine).warmup("room-1", List.of(agent));
+    }
+
+    @Test
     void listMessagesIncludesAgentDisplayNameAndAvatar() {
         UserContext.set(LoginUser.builder().userId("user-1").username("alice").role("user").avatar("https://example.com/user.png").build());
         ChatRoomMapper roomMapper = mock(ChatRoomMapper.class);

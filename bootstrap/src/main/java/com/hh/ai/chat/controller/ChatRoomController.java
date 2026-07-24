@@ -95,6 +95,12 @@ public class ChatRoomController {
         }
     }
 
+    @PostMapping("/chat-rooms/{id}/warmup")
+    public Result<Void> warmup(@PathVariable String id) {
+        chatRoomService.warmup(id);
+        return Results.success();
+    }
+
     @PostMapping("/chat-rooms/{id}/interrupt")
     public Result<Void> interrupt(@PathVariable String id, @RequestBody ChatInterruptRequest request) {
         chatRoomService.interrupt(id, request);

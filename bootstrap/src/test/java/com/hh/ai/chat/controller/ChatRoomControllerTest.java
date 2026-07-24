@@ -57,4 +57,14 @@ class ChatRoomControllerTest {
 
         verify(chatRoomService).clearMessages("room-1");
     }
+
+    @Test
+    void warmupDelegatesToChatRoomService() {
+        ChatRoomService chatRoomService = mock(ChatRoomService.class);
+        ChatRoomController controller = new ChatRoomController(chatRoomService);
+
+        controller.warmup("room-1");
+
+        verify(chatRoomService).warmup("room-1");
+    }
 }

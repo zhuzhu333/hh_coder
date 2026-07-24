@@ -171,6 +171,13 @@ public class ChatRoomServiceImpl implements ChatRoomService {
     }
 
     @Override
+    public void warmup(String roomId) {
+        ChatRoomDO room = loadOwnedRoom(roomId);
+        List<AgentDO> roomAgents = agentService.listOwnedByIds(readAgentIds(room.getAgentIds()));
+        agentEngine.warmup(room.getId(), roomAgents);
+    }
+
+    @Override
     public void interrupt(String roomId, ChatInterruptRequest request) {
         if (request == null) {
             throw new ClientException("Request cannot be empty");

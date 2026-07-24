@@ -46,5 +46,7 @@ public interface ChatRoomService {
 
     Flux<ServerSentEvent<GraphNodeResponse>> stream(String roomId);
 
+    void warmup(String roomId);
+
     void interrupt(String roomId, ChatInterruptRequest request);
 }
