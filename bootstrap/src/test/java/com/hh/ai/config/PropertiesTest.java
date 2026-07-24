@@ -18,6 +18,7 @@ package com.hh.ai.config;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.nio.file.Path;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -37,5 +38,21 @@ class PropertiesTest {
 
         assertThat(properties.roomPath("user-1", "room-1"))
                 .isEqualTo(Path.of("E:/demo/java/hh_coder/workspace/user-1/room-1").toAbsolutePath().normalize());
+    }
+
+    @Test
+    void agentRuntimePropertiesUseConfiguredDurations() {
+        AgentRuntimeProperties properties = new AgentRuntimeProperties(Duration.ofMinutes(10), Duration.ofMinutes(2));
+
+        assertThat(properties.normalizedIdleTtl()).isEqualTo(Duration.ofMinutes(10));
+        assertThat(properties.normalizedCleanupInterval()).isEqualTo(Duration.ofMinutes(2));
+    }
+
+    @Test
+    void agentRuntimePropertiesFallBackToDefaultsWhenNonPositive() {
+        AgentRuntimeProperties properties = new AgentRuntimeProperties(Duration.ZERO, Duration.ofSeconds(-1));
+
+        assertThat(properties.normalizedIdleTtl()).isEqualTo(Duration.ofMinutes(30));
+        assertThat(properties.normalizedCleanupInterval()).isEqualTo(Duration.ofMinutes(5));
     }
 }

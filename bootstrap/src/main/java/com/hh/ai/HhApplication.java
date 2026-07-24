@@ -16,6 +16,7 @@
  */
 package com.hh.ai;
 
+import com.hh.ai.config.AgentRuntimeProperties;
 import com.hh.ai.config.SkillCenterProperties;
 import com.hh.ai.config.WorkspaceProperties;
 import com.mzt.logapi.starter.annotation.EnableLogRecord;
@@ -31,7 +32,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @SpringBootApplication
 @EnableScheduling
 @EnableLogRecord(tenant = "hh_coder", proxyTargetClass = true)
-@EnableConfigurationProperties({SkillCenterProperties.class, WorkspaceProperties.class})
+@EnableConfigurationProperties({SkillCenterProperties.class, WorkspaceProperties.class, AgentRuntimeProperties.class})
 @MapperScan(basePackages = {
         "com.hh.ai.user.dao.mapper",
         "com.hh.ai.model.dao.mapper",

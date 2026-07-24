@@ -38,6 +38,9 @@ hh:
     base-dir: E:\demo\java\hh_coder\testskill
   workspace:
     base-dir: E:\demo\java\hh_coder\workspace
+  agent:
+    idle-ttl: ${HH_AGENT_IDLE_TTL:PT30M}
+    cleanup-interval: ${HH_AGENT_CLEANUP_INTERVAL:PT5M}
 # =========================================================================
 # 自定义 Sandbox 配置（自己写的 @ConfigurationProperties 读取）
 # =========================================================================
