@@ -85,7 +85,7 @@ function ToolEventList({ events }: { events: ToolEvent[] }) {
               <div
                 style={{
                   maxHeight: 220,
-                  overflow: 'auto',
+                  overflow: 'hidden',
                   fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
                   fontSize: 12,
                   color: 'var(--color-text-secondary)',
@@ -100,7 +100,7 @@ function ToolEventList({ events }: { events: ToolEvent[] }) {
                   style={{
                     marginTop: 6,
                     maxHeight: 160,
-                    overflow: 'auto',
+                    overflow: 'hidden',
                     borderTop: '1px solid var(--color-border)',
                     paddingTop: 6,
                     fontSize: 12,
