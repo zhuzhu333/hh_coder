@@ -358,7 +358,7 @@ Agent 创建和更新请求调整为：
 
 ## 迁移计划
 
-1. SQL 增量脚本新增字段和表。
+1. SQL 增量脚本新增字段和表，脚本文件必须提交到 `bootstrap/src/main/resources/sql/`，文件名按日期和功能命名。
 2. 后端新增 DO/Mapper/Service/Controller。
 3. 扩展现有 VO/request，保留旧字段兼容。
 4. 前端新增 MCP 配置页和 Skill 中心页，更新模型页和员工页。
