@@ -46,6 +46,8 @@ public class ModelConfigDO {
 
     private String modelName;
 
+    private Integer enabled;
+
     @TableField(fill = FieldFill.INSERT)
     private Date createTime;
 
