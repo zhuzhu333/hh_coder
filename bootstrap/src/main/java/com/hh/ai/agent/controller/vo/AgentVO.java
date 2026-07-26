@@ -20,6 +20,7 @@ import lombok.Builder;
 import lombok.Data;
 
 import java.util.Date;
+import java.util.List;
 
 @Data
 @Builder
@@ -43,7 +44,15 @@ public class AgentVO {
 
     private String mcpConfig;
 
+    private List<String> skillIds;
+
+    private List<String> skillNames;
+
+    private List<String> mcpConfigIds;
+
     private Integer mcpServerCount;
+
+    private String modelSource;
 
     private Date createTime;
 

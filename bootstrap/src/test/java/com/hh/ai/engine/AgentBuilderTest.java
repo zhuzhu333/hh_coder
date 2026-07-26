@@ -17,13 +17,21 @@
 package com.hh.ai.engine;
 
 import com.hh.ai.agent.dao.entity.AgentDO;
+import com.hh.ai.agent.dao.mapper.AgentMcpConfigMapper;
+import com.hh.ai.agent.dao.mapper.AgentSkillMapper;
+import com.hh.ai.agent.mcp.dao.entity.McpConfigDO;
+import com.hh.ai.agent.mcp.dao.mapper.McpConfigMapper;
+import com.hh.ai.agent.skill.dao.entity.SkillPackageDO;
+import com.hh.ai.agent.skill.dao.mapper.SkillPackageMapper;
 import com.hh.ai.config.SkillCenterProperties;
 import com.hh.ai.config.WorkspaceProperties;
 import com.hh.ai.config.sandbox.SandboxConfiguration;
 import com.hh.ai.config.sandbox.SandboxProperties;
+import com.hh.ai.config.sandbox.SafeSandboxBackedFilesystem;
 import com.hh.ai.model.config.DynamicModelFactory;
 import com.hh.ai.model.dao.entity.ModelConfigDO;
 import com.hh.ai.model.dao.mapper.ModelConfigMapper;
+import com.hh.ai.model.service.ModelConfigService;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.JsonFileAgentStateStore;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
@@ -31,41 +39,97 @@ import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.filesystem.spec.SandboxFilesystemSpec;
 import io.agentscope.harness.agent.middleware.SandboxLifecycleMiddleware;
 import io.agentscope.harness.agent.sandbox.SandboxContext;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.List;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AgentBuilderTest {
 
-    @TempDir
-    Path tempDir;
+    private Path tempDir;
+    private ModelConfigMapper modelConfigMapper;
+    private ModelConfigService modelConfigService;
+    private DynamicModelFactory dynamicModelFactory;
+    private AgentMcpConfigMapper agentMcpConfigMapper;
+    private McpConfigMapper mcpConfigMapper;
+    private AgentSkillMapper agentSkillMapper;
+    private SkillPackageMapper skillPackageMapper;
+    private AgentStateStore stateStore;
+    private CapturingSandboxConfiguration sandboxConfiguration;
+    private AgentBuilder builder;
 
-    @Test
-    void buildMergesExecutionConstraintsBeforeUserPromptAndCreatesOutputDirectory() throws Exception {
-        ModelConfigMapper modelConfigMapper = mock(ModelConfigMapper.class);
-        DynamicModelFactory dynamicModelFactory = mock(DynamicModelFactory.class);
-        when(modelConfigMapper.selectOne(any())).thenReturn(ModelConfigDO.builder()
-                .id("model-1")
-                .userId("user-1")
-                .build());
+    @BeforeEach
+    void setUp() throws IOException {
+        tempDir = Path.of("target", "agent-builder-test", UUID.randomUUID().toString())
+                .toAbsolutePath()
+                .normalize();
+        Files.createDirectories(tempDir);
+        modelConfigMapper = mock(ModelConfigMapper.class);
+        modelConfigService = mock(ModelConfigService.class);
+        dynamicModelFactory = mock(DynamicModelFactory.class);
+        agentMcpConfigMapper = mock(AgentMcpConfigMapper.class);
+        mcpConfigMapper = mock(McpConfigMapper.class);
+        agentSkillMapper = mock(AgentSkillMapper.class);
+        skillPackageMapper = mock(SkillPackageMapper.class);
+        stateStore = new JsonFileAgentStateStore();
+        sandboxConfiguration = new CapturingSandboxConfiguration(new SandboxProperties());
+
         when(dynamicModelFactory.createChatModel(any())).thenReturn(mock(OpenAIChatModel.class));
-        AgentStateStore stateStore = new JsonFileAgentStateStore();
-        CapturingSandboxConfiguration sandboxConfiguration =
-                new CapturingSandboxConfiguration(new SandboxProperties());
-        AgentBuilder builder = new AgentBuilder(
+        when(agentMcpConfigMapper.selectMcpConfigIdsByAgentId(any())).thenReturn(List.of());
+        when(agentSkillMapper.selectSkillIdsByAgentId(any())).thenReturn(List.of());
+        when(mcpConfigMapper.selectList(any())).thenReturn(List.of());
+        when(skillPackageMapper.selectList(any())).thenReturn(List.of());
+
+        builder = new AgentBuilder(
                 modelConfigMapper,
+                modelConfigService,
                 dynamicModelFactory,
                 new SkillCenterProperties(tempDir.resolve("skills").toString()),
                 new WorkspaceProperties(tempDir.resolve("workspace").toString()),
                 sandboxConfiguration,
-                stateStore);
+                stateStore,
+                agentMcpConfigMapper,
+                mcpConfigMapper,
+                agentSkillMapper,
+                skillPackageMapper);
+    }
+
+    @AfterEach
+    void tearDown() throws IOException {
+        if (tempDir == null || !Files.exists(tempDir)) {
+            return;
+        }
+        try (var paths = Files.walk(tempDir)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException ignored) {
+                    // Best-effort cleanup for Windows handles held briefly by harness test doubles.
+                }
+            });
+        }
+    }
+
+    @Test
+    void buildMergesExecutionConstraintsBeforeUserPromptAndCreatesOutputDirectory() throws Exception {
+        when(modelConfigMapper.selectOne(any())).thenReturn(ModelConfigDO.builder()
+                .id("model-1")
+                .userId("user-1")
+                .build());
         AgentDO agent = AgentDO.builder()
                 .id("agent-1")
                 .userId("user-1")
@@ -83,10 +147,125 @@ class AgentBuilderTest {
         Path outputDirectory = tempDir.resolve("workspace").resolve("user-1").resolve("room-1").resolve("output");
         assertThat(outputDirectory)
                 .isDirectory();
+        assertThat(tempDir.resolve("workspace").resolve("user-1").resolve("room-1").resolve(".skills-cache"))
+                .isDirectory();
         assertThat(sandboxConfiguration.outputPath).isEqualTo(outputDirectory.toAbsolutePath().normalize());
         assertThat(harnessAgent.getStateStore()).isSameAs(stateStore);
         assertThat(readField(harnessAgent, "defaultSandboxContext", SandboxContext.class)).isNotNull();
         assertThat(readField(harnessAgent, "sandboxLifecycleMw", SandboxLifecycleMiddleware.class)).isNotNull();
+        assertThat(harnessAgent.getDelegate().getMiddlewares())
+                .anyMatch(SandboxLifecycleMiddleware.class::isInstance);
+        assertThat(harnessAgent.getWorkspaceManager().getFilesystem())
+                .isInstanceOf(SafeSandboxBackedFilesystem.class);
+    }
+
+    @Test
+    void buildFallsBackToUserDefaultModelWhenAgentModelIsBlank() {
+        when(modelConfigService.getDefaultForUser("user-1")).thenReturn(ModelConfigDO.builder()
+                .id("default-model")
+                .userId("user-1")
+                .enabled(1)
+                .deleted(0)
+                .build());
+        AgentDO agent = AgentDO.builder()
+                .id("agent-1")
+                .userId("user-1")
+                .name("Analyst")
+                .build();
+
+        HarnessAgent harnessAgent = builder.build(agent, "room-1");
+
+        verify(modelConfigService).getDefaultForUser("user-1");
+        verify(dynamicModelFactory).createChatModel(argThat(config -> "default-model".equals(config.getId())));
+        assertThat(harnessAgent).isNotNull();
+    }
+
+    @Test
+    void buildAppliesLegacyMcpConfigAsHarnessToolsConfig() {
+        when(modelConfigMapper.selectOne(any())).thenReturn(ModelConfigDO.builder()
+                .id("model-1")
+                .userId("user-1")
+                .build());
+        AgentDO agent = AgentDO.builder()
+                .id("agent-1")
+                .userId("user-1")
+                .name("Analyst")
+                .modelConfigId("model-1")
+                .mcpConfig("""
+                        {
+                          "allow": ["read_file"]
+                        }
+                        """)
+                .build();
+
+        HarnessAgent harnessAgent = builder.build(agent, "room-1");
+
+        assertThat(harnessAgent.getToolkit().getToolNames())
+                .containsExactly("read_file");
+    }
+
+    @Test
+    void buildMergesBoundMcpConfigsAndSkillOwnedMcpAndLimitsSkillsToBindings() {
+        when(modelConfigMapper.selectOne(any())).thenReturn(ModelConfigDO.builder()
+                .id("model-1")
+                .userId("user-1")
+                .build());
+        when(agentMcpConfigMapper.selectMcpConfigIdsByAgentId("agent-1")).thenReturn(List.of("mcp-1", "mcp-2"));
+        when(mcpConfigMapper.selectList(any())).thenReturn(List.of(
+                McpConfigDO.builder()
+                        .id("mcp-1")
+                        .userId("user-1")
+                        .enabled(1)
+                        .deleted(0)
+                        .configJson("""
+                                {
+                                  "allow": ["write_file"],
+                                  "deny": ["session_search"]
+                                }
+                                """)
+                        .build(),
+                McpConfigDO.builder()
+                        .id("mcp-2")
+                        .userId("user-1")
+                        .enabled(1)
+                        .deleted(0)
+                        .configJson("""
+                                {
+                                  "allow": ["edit_file"]
+                                }
+                                """)
+                        .build()));
+        when(agentSkillMapper.selectSkillIdsByAgentId("agent-1")).thenReturn(List.of("skill-1"));
+        when(skillPackageMapper.selectList(any())).thenReturn(List.of(SkillPackageDO.builder()
+                .id("skill-1")
+                .userId("user-1")
+                .name("research-helper")
+                .enabled(1)
+                .deleted(0)
+                .mcpConfigJson("""
+                        {
+                          "allow": ["grep_files"]
+                        }
+                        """)
+                .build()));
+        AgentDO agent = AgentDO.builder()
+                .id("agent-1")
+                .userId("user-1")
+                .name("Analyst")
+                .modelConfigId("model-1")
+                .mcpConfig("""
+                        {
+                          "allow": ["read_file"]
+                        }
+                        """)
+                .build();
+
+        HarnessAgent harnessAgent = builder.build(agent, "room-1");
+
+        assertThat(harnessAgent.getToolkit().getToolNames())
+                .containsExactlyInAnyOrder("read_file", "write_file", "edit_file", "grep_files");
+        verify(agentSkillMapper).selectSkillIdsByAgentId("agent-1");
+        verify(skillPackageMapper).selectList(any());
     }
 
     private <T> T readField(HarnessAgent harnessAgent, String name, Class<T> type) throws Exception {

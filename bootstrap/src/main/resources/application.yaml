@@ -35,9 +35,9 @@ spring:
 
 hh:
   skill:
-    base-dir: E:\demo\java\hh_coder\testskill
+    base-dir: ${HH_SKILL_BASE_DIR:H:/demo/hh_coder/testskill}
   workspace:
-    base-dir: E:\demo\java\hh_coder\workspace
+    base-dir: ${HH_WORKSPACE_BASE_DIR:H:/demo/hh_coder/workspace}
   agent:
     idle-ttl: ${HH_AGENT_IDLE_TTL:PT30M}
     cleanup-interval: ${HH_AGENT_CLEANUP_INTERVAL:PT5M}

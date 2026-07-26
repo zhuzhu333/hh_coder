@@ -57,7 +57,7 @@ class ModelConfigServiceImplTest {
         service.enable("model-2");
 
         ArgumentCaptor<ModelConfigDO> captor = ArgumentCaptor.forClass(ModelConfigDO.class);
-        verify(mapper, times(2)).update(any(), any());
+        verify(mapper, times(1)).update(any(), any());
         verify(mapper).updateById(captor.capture());
         assertThat(captor.getValue().getEnabled()).isEqualTo(1);
     }

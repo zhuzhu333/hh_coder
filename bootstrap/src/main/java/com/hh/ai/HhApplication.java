@@ -37,7 +37,9 @@ import org.springframework.scheduling.annotation.EnableScheduling;
         "com.hh.ai.user.dao.mapper",
         "com.hh.ai.model.dao.mapper",
         "com.hh.ai.agent.dao.mapper",
-        "com.hh.ai.chat.dao.mapper"
+        "com.hh.ai.chat.dao.mapper",
+        "com.hh.ai.agent.mcp.dao.mapper",
+        "com.hh.ai.agent.skill.dao.mapper"
 })
 public class HhApplication {
 

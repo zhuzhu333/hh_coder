@@ -56,6 +56,17 @@ Production implementation was added after the failing test. A green test run cou
 - No arbitrary filesystem browsing or AgentScope source modification was introduced.
 - The brief’s supplied test has an internal mismatch: it asserts `verify(mapper, times(2)).update(any(), any())`, while the supplied `enable` implementation invokes `update(...)` once and `updateById(...)` once. The test was preserved verbatim as requested.
 
+## Follow-up Fix
+
+- Changed `ModelConfigServiceImplTest` to expect one bulk `update(...)` call, matching the implementation's single default-clearing update, followed by one `updateById(...)` call that enables the selected model with `enabled=1`.
+- Verification command:
+
+  ```powershell
+  mvn -pl infer-ai -am -Dtest=ModelConfigServiceImplTest "-Dsurefire.failIfNoSpecifiedTests=false" test
+  ```
+
+- Result: passed. `ModelConfigServiceImplTest` ran 2 tests with 0 failures and 0 errors; the Maven reactor reported `BUILD SUCCESS`.
+
 ## Concerns
 
 1. Java 21 is required to compile and run the tests, but only Java 8 and Java 11 are installed.

@@ -6,6 +6,7 @@ export interface ModelConfigVO {
   provider: string;
   endpointUrl: string;
   modelName: string;
+  enabled: boolean;
   createTime: string;
   updateTime: string;
 }
@@ -34,6 +35,10 @@ export async function updateModelConfig(id: string, data: Partial<ModelConfigPay
 
 export async function deleteModelConfig(id: string) {
   await client.delete(`/model-configs/${id}`);
+}
+
+export async function enableModelConfig(id: string) {
+  await client.post(`/model-configs/${id}/enable`);
 }
 
 export async function testConnectivity(id: string) {

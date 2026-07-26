@@ -18,6 +18,8 @@ package com.hh.ai.agent.controller.request;
 
 import lombok.Data;
 
+import java.util.List;
+
 @Data
 public class AgentUpdateRequest {
 
@@ -34,4 +36,8 @@ public class AgentUpdateRequest {
     private String skillPath;
 
     private String mcpConfig;
+
+    private List<String> skillIds;
+
+    private List<String> mcpConfigIds;
 }
