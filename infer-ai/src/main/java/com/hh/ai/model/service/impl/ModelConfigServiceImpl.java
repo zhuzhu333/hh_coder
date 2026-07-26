@@ -118,6 +118,31 @@ public class ModelConfigServiceImpl implements ModelConfigService {
     }
 
     @Override
+    public void enable(String id) {
+        ModelConfigDO record = loadCurrentUserRecord(id);
+        String userId = currentUserId();
+        ModelConfigDO disable = new ModelConfigDO();
+        disable.setEnabled(0);
+        modelConfigMapper.update(disable, Wrappers.lambdaUpdate(ModelConfigDO.class)
+                .eq(ModelConfigDO::getUserId, userId)
+                .eq(ModelConfigDO::getDeleted, 0));
+        record.setEnabled(1);
+        modelConfigMapper.updateById(record);
+    }
+
+    @Override
+    public ModelConfigDO getDefaultForUser(String userId) {
+        if (!StringUtils.hasText(userId)) {
+            return null;
+        }
+        return modelConfigMapper.selectOne(Wrappers.lambdaQuery(ModelConfigDO.class)
+                .eq(ModelConfigDO::getUserId, userId)
+                .eq(ModelConfigDO::getEnabled, 1)
+                .eq(ModelConfigDO::getDeleted, 0)
+                .last("LIMIT 1"));
+    }
+
+    @Override
     public List<String> test(ModelConfigTestRequest request) {
         if (request == null) {
             throw new ClientException("Request cannot be empty");
@@ -205,6 +230,7 @@ public class ModelConfigServiceImpl implements ModelConfigService {
                 .provider(record.getProvider())
                 .endpointUrl(record.getEndpointUrl())
                 .modelName(record.getModelName())
+                .enabled(Integer.valueOf(1).equals(record.getEnabled()))
                 .createTime(record.getCreateTime())
                 .updateTime(record.getUpdateTime())
                 .build();

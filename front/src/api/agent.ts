@@ -6,11 +6,15 @@ export interface AgentVO {
   description?: string;
   avatarUrl?: string;
   sysPrompt?: string;
-  modelConfigId: string;
+  modelConfigId?: string;
   skillPath?: string;
   skillName?: string;
+  skillIds?: string[];
+  skillNames?: string[];
   mcpConfig?: string;
+  mcpConfigIds?: string[];
   mcpServerCount: number;
+  modelSource?: 'agent' | 'default';
   createTime?: string;
   updateTime?: string;
 }
@@ -26,9 +30,11 @@ export interface AgentPayload {
   description?: string;
   avatarUrl?: string;
   sysPrompt?: string;
-  modelConfigId: string;
+  modelConfigId?: string;
   skillPath?: string;
   mcpConfig?: string;
+  skillIds?: string[];
+  mcpConfigIds?: string[];
 }
 
 export async function listAgents() {

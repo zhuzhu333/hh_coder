@@ -107,6 +107,12 @@ public class SandboxConfiguration {
         outputMount.setHostPath(outputDirectory.toAbsolutePath().normalize().toString());
         outputMount.setReadOnly(false);
         workspaceSpec.getEntries().put("output", outputMount);
+
+        Path skillCacheDirectory = outputDirectory.getParent().resolve(".skills-cache");
+        BindMountEntry skillCacheMount = new BindMountEntry();
+        skillCacheMount.setHostPath(skillCacheDirectory.toAbsolutePath().normalize().toString());
+        skillCacheMount.setReadOnly(false);
+        workspaceSpec.getEntries().put(".skills-cache", skillCacheMount);
         return workspaceSpec;
     }
 

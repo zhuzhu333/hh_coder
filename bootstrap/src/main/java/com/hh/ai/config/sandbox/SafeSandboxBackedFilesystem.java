@@ -37,6 +37,16 @@ public class SafeSandboxBackedFilesystem extends SandboxBackedFilesystem {
     private static final int DEFAULT_WRITE_TIMEOUT_SECONDS = 60;
 
     @Override
+    public ExecuteResponse execute(RuntimeContext context, String command, Integer timeoutSeconds) {
+        String encoded = base64(command == null ? "" : command);
+        String tempPath = "/tmp/hh-exec-" + UUID.randomUUID() + ".sh";
+        String safeCommand = "tmp=" + tempPath
+                + "; printf %s " + encoded
+                + " | base64 -d > $tmp; sh $tmp; status=$?; rm -f $tmp; exit $status";
+        return super.execute(context, safeCommand, timeoutSeconds);
+    }
+
+    @Override
     public WriteResult write(RuntimeContext context, String path, String content) {
         return writeContent(context, path, content, false);
     }

@@ -37,6 +37,7 @@ public class ModelConfigVO {
     private String provider;
     private String endpointUrl;
     private String modelName;
+    private Boolean enabled;
     private Date createTime;
     private Date updateTime;
 }

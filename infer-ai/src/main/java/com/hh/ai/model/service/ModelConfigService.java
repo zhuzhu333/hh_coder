@@ -20,6 +20,7 @@ import com.hh.ai.model.controller.request.ModelConfigCreateRequest;
 import com.hh.ai.model.controller.request.ModelConfigTestRequest;
 import com.hh.ai.model.controller.request.ModelConfigUpdateRequest;
 import com.hh.ai.model.controller.vo.ModelConfigVO;
+import com.hh.ai.model.dao.entity.ModelConfigDO;
 
 import java.util.List;
 
@@ -32,6 +33,10 @@ public interface ModelConfigService {
     void update(String id, ModelConfigUpdateRequest request);
 
     void delete(String id);
+
+    void enable(String id);
+
+    ModelConfigDO getDefaultForUser(String userId);
 
     List<String> test(ModelConfigTestRequest request);
 }

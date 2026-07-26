@@ -62,6 +62,12 @@ public class ModelConfigController {
         return Results.success();
     }
 
+    @PostMapping("/model-configs/{id}/enable")
+    public Result<Void> enable(@PathVariable String id) {
+        modelConfigService.enable(id);
+        return Results.success();
+    }
+
     @PostMapping("/model-configs/test")
     public Result<List<String>> test(@RequestBody ModelConfigTestRequest request) {
         return Results.success(modelConfigService.test(request));

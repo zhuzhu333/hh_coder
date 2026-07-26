@@ -23,7 +23,11 @@ import com.hh.ai.agent.controller.request.AgentCreateRequest;
 import com.hh.ai.agent.controller.request.AgentUpdateRequest;
 import com.hh.ai.agent.controller.vo.AgentVO;
 import com.hh.ai.agent.dao.entity.AgentDO;
+import com.hh.ai.agent.dao.entity.AgentMcpConfigDO;
+import com.hh.ai.agent.dao.entity.AgentSkillDO;
 import com.hh.ai.agent.dao.mapper.AgentMapper;
+import com.hh.ai.agent.dao.mapper.AgentMcpConfigMapper;
+import com.hh.ai.agent.dao.mapper.AgentSkillMapper;
 import com.hh.ai.agent.service.AgentService;
 import com.hh.ai.engine.AgentEngine;
 import com.hh.ai.framework.context.UserContext;
@@ -45,6 +49,8 @@ public class AgentServiceImpl implements AgentService {
     private final AgentMapper agentMapper;
     private final ModelConfigMapper modelConfigMapper;
     private final AgentEngine agentEngine;
+    private final AgentSkillMapper agentSkillMapper;
+    private final AgentMcpConfigMapper agentMcpConfigMapper;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Override
@@ -66,8 +72,10 @@ public class AgentServiceImpl implements AgentService {
         }
         String userId = currentUserId();
         String name = requireText(request.getName(), "Agent name cannot be empty");
-        String modelConfigId = requireText(request.getModelConfigId(), "Model config id cannot be empty");
-        ensureModelConfigOwned(userId, modelConfigId);
+        String modelConfigId = trimToNull(request.getModelConfigId());
+        if (modelConfigId != null) {
+            ensureModelConfigOwned(userId, modelConfigId);
+        }
 
         AgentDO record = AgentDO.builder()
                 .userId(userId)
@@ -81,6 +89,12 @@ public class AgentServiceImpl implements AgentService {
                 .deleted(0)
                 .build();
         agentMapper.insert(record);
+        if (request.getSkillIds() != null) {
+            insertSkillBindings(record.getId(), request.getSkillIds());
+        }
+        if (request.getMcpConfigIds() != null) {
+            insertMcpBindings(record.getId(), request.getMcpConfigIds());
+        }
         return record.getId();
     }
 
@@ -104,8 +118,10 @@ public class AgentServiceImpl implements AgentService {
             record.setSysPrompt(trimToNull(request.getSysPrompt()));
         }
         if (request.getModelConfigId() != null) {
-            String modelConfigId = requireText(request.getModelConfigId(), "Model config id cannot be empty");
-            ensureModelConfigOwned(userId, modelConfigId);
+            String modelConfigId = trimToNull(request.getModelConfigId());
+            if (modelConfigId != null) {
+                ensureModelConfigOwned(userId, modelConfigId);
+            }
             record.setModelConfigId(modelConfigId);
         }
         if (request.getSkillPath() != null) {
@@ -114,6 +130,12 @@ public class AgentServiceImpl implements AgentService {
         if (request.getMcpConfig() != null) {
             record.setMcpConfig(trimToNull(request.getMcpConfig()));
         }
+        if (request.getSkillIds() != null) {
+            replaceSkillBindings(record.getId(), request.getSkillIds());
+        }
+        if (request.getMcpConfigIds() != null) {
+            replaceMcpBindings(record.getId(), request.getMcpConfigIds());
+        }
         agentMapper.updateById(record);
         agentEngine.evictAgentEverywhere(record.getId());
     }
@@ -121,6 +143,9 @@ public class AgentServiceImpl implements AgentService {
     @Override
     public void delete(String id) {
         AgentDO record = getOwned(id);
+        agentSkillMapper.delete(Wrappers.lambdaQuery(AgentSkillDO.class).eq(AgentSkillDO::getAgentId, record.getId()));
+        agentMcpConfigMapper.delete(Wrappers.lambdaQuery(AgentMcpConfigDO.class)
+                .eq(AgentMcpConfigDO::getAgentId, record.getId()));
         agentMapper.deleteById(record.getId());
         agentEngine.evictAgentEverywhere(record.getId());
     }
@@ -153,6 +178,11 @@ public class AgentServiceImpl implements AgentService {
     }
 
     private AgentVO toVO(AgentDO record) {
+        String agentId = record.getId();
+        List<String> skillIds = safeList(agentSkillMapper.selectSkillIdsByAgentId(agentId));
+        List<String> skillNames = safeList(agentSkillMapper.selectSkillNamesByAgentId(agentId));
+        List<String> mcpConfigIds = safeList(agentMcpConfigMapper.selectMcpConfigIdsByAgentId(agentId));
+        int boundMcpServerCount = safeCount(agentMcpConfigMapper.selectServerCountByAgentId(agentId));
         return AgentVO.builder()
                 .id(record.getId())
                 .name(record.getName())
@@ -163,7 +193,11 @@ public class AgentServiceImpl implements AgentService {
                 .skillPath(record.getSkillPath())
                 .skillName(record.getSkillPath())
                 .mcpConfig(record.getMcpConfig())
-                .mcpServerCount(countMcpServers(record.getMcpConfig()))
+                .skillIds(skillIds)
+                .skillNames(skillNames)
+                .mcpConfigIds(mcpConfigIds)
+                .mcpServerCount(countMcpServers(record.getMcpConfig()) + boundMcpServerCount)
+                .modelSource(StringUtils.hasText(record.getModelConfigId()) ? "agent" : "default")
                 .createTime(record.getCreateTime())
                 .updateTime(record.getUpdateTime())
                 .build();
@@ -189,6 +223,57 @@ public class AgentServiceImpl implements AgentService {
         if (modelConfig == null) {
             throw new ClientException("Model config does not exist");
         }
+    }
+
+    private void replaceSkillBindings(String agentId, List<String> skillIds) {
+        agentSkillMapper.delete(Wrappers.lambdaQuery(AgentSkillDO.class).eq(AgentSkillDO::getAgentId, agentId));
+        insertSkillBindings(agentId, skillIds);
+    }
+
+    private void insertSkillBindings(String agentId, List<String> skillIds) {
+        List<String> normalizedIds = normalizeIds(skillIds);
+        for (int i = 0; i < normalizedIds.size(); i++) {
+            agentSkillMapper.insert(AgentSkillDO.builder()
+                    .agentId(agentId)
+                    .skillId(normalizedIds.get(i))
+                    .sortOrder(i)
+                    .build());
+        }
+    }
+
+    private void replaceMcpBindings(String agentId, List<String> mcpConfigIds) {
+        agentMcpConfigMapper.delete(Wrappers.lambdaQuery(AgentMcpConfigDO.class)
+                .eq(AgentMcpConfigDO::getAgentId, agentId));
+        insertMcpBindings(agentId, mcpConfigIds);
+    }
+
+    private void insertMcpBindings(String agentId, List<String> mcpConfigIds) {
+        List<String> normalizedIds = normalizeIds(mcpConfigIds);
+        for (int i = 0; i < normalizedIds.size(); i++) {
+            agentMcpConfigMapper.insert(AgentMcpConfigDO.builder()
+                    .agentId(agentId)
+                    .mcpConfigId(normalizedIds.get(i))
+                    .sortOrder(i)
+                    .build());
+        }
+    }
+
+    private List<String> normalizeIds(List<String> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return List.of();
+        }
+        return ids.stream()
+                .map(this::trimToNull)
+                .filter(StringUtils::hasText)
+                .toList();
+    }
+
+    private List<String> safeList(List<String> values) {
+        return values == null ? List.of() : values;
+    }
+
+    private int safeCount(Integer value) {
+        return value == null ? 0 : value;
     }
 
     private String currentUserId() {

@@ -1,4 +1,4 @@
-import { Bot, LogOut, MessageSquare, Settings } from 'lucide-react';
+import { Bot, Boxes, LogOut, MessageSquare, Network, Settings } from 'lucide-react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { logout } from '../../api/auth';
 import { Button } from '../../components/ui/Button';
@@ -8,6 +8,8 @@ const NAV_ITEMS = [
   { to: '/console/employees', icon: Bot, label: 'AI 员工' },
   { to: '/console/chat', icon: MessageSquare, label: '聊天室' },
   { to: '/console/models', icon: Settings, label: '模型配置' },
+  { to: '/console/mcp-configs', icon: Network, label: 'MCP 配置' },
+  { to: '/console/skills', icon: Boxes, label: 'Skill 中心' },
 ];
 
 export default function ConsoleLayout() {
