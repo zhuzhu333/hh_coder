@@ -2,6 +2,8 @@
 <project version="4">
   <component name="VcsDirectoryMappings">
     <mapping directory="$PROJECT_DIR$" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/agent-scope" vcs="Git" />
+    <mapping directory="$PROJECT_DIR$/razorfish" vcs="Git" />
     <mapping directory="$PROJECT_DIR$/testskill/trip-map-builder" vcs="Git" />
   </component>
 </project>
