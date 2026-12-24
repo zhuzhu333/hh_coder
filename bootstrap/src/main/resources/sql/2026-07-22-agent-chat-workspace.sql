@@ -1,60 +1,45 @@
-CREATE DATABASE IF NOT EXISTS `hh_coder`
-    DEFAULT CHARACTER SET utf8mb4
-    DEFAULT COLLATE utf8mb4_unicode_ci;
-
-USE `hh_coder`;
-
-CREATE TABLE IF NOT EXISTS `t_agent`
+CREATE TABLE IF NOT EXISTS t_agent
 (
-    `id`              varchar(64)  NOT NULL COMMENT 'Primary key',
-    `user_id`         varchar(64)  NOT NULL COMMENT 'Owner user id',
-    `name`            varchar(64)  NOT NULL COMMENT 'Agent name',
-    `description`     varchar(512)          DEFAULT NULL COMMENT 'Agent description',
-    `avatar_url`      varchar(512)          DEFAULT NULL COMMENT 'Agent avatar URL',
-    `sys_prompt`      text                  DEFAULT NULL COMMENT 'System prompt',
-    `model_config_id` varchar(64)  NOT NULL COMMENT 'Model config id',
-    `skill_path`      varchar(512)          DEFAULT NULL COMMENT 'Relative skill path',
-    `mcp_config`      json                  DEFAULT NULL COMMENT 'MCP server config',
-    `create_time`     datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'Create time',
-    `update_time`     datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT 'Update time',
-    `deleted`         int          NOT NULL DEFAULT 0 COMMENT 'Logical delete flag',
-    PRIMARY KEY (`id`),
-    KEY `idx_agent_user_deleted` (`user_id`, `deleted`),
-    KEY `idx_agent_model_config` (`model_config_id`)
-) ENGINE = InnoDB
-  DEFAULT CHARSET = utf8mb4
-  COLLATE = utf8mb4_unicode_ci
-  COMMENT = 'AI agent';
+    id              varchar(64)  NOT NULL,
+    user_id         varchar(64)  NOT NULL,
+    name            varchar(64)  NOT NULL,
+    description     varchar(512) DEFAULT NULL,
+    avatar_url      varchar(512) DEFAULT NULL,
+    sys_prompt      text         DEFAULT NULL,
+    model_config_id varchar(64)  NOT NULL,
+    skill_path      varchar(512) DEFAULT NULL,
+    mcp_config      jsonb        DEFAULT NULL,
+    create_time     timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    update_time     timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    deleted         integer      NOT NULL DEFAULT 0,
+    PRIMARY KEY (id)
+);
+CREATE INDEX IF NOT EXISTS idx_agent_user_deleted ON t_agent (user_id, deleted);
+CREATE INDEX IF NOT EXISTS idx_agent_model_config ON t_agent (model_config_id);
 
-CREATE TABLE IF NOT EXISTS `t_chat_room`
+CREATE TABLE IF NOT EXISTS t_chat_room
 (
-    `id`          varchar(64)  NOT NULL COMMENT 'Primary key',
-    `owner_id`    varchar(64)  NOT NULL COMMENT 'Owner user id',
-    `title`       varchar(128) NOT NULL COMMENT 'Chat room title',
-    `agent_ids`   json                  DEFAULT NULL COMMENT 'Invited agent ids',
-    `create_time` datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'Create time',
-    `update_time` datetime     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT 'Update time',
-    `deleted`     int          NOT NULL DEFAULT 0 COMMENT 'Logical delete flag',
-    PRIMARY KEY (`id`),
-    KEY `idx_room_owner` (`owner_id`, `deleted`),
-    KEY `idx_room_update_time` (`update_time`)
-) ENGINE = InnoDB
-  DEFAULT CHARSET = utf8mb4
-  COLLATE = utf8mb4_unicode_ci
-  COMMENT = 'Chat room';
+    id          varchar(64)  NOT NULL,
+    owner_id    varchar(64)  NOT NULL,
+    title       varchar(128) NOT NULL,
+    agent_ids   jsonb        DEFAULT NULL,
+    create_time timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    update_time timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    deleted     integer      NOT NULL DEFAULT 0,
+    PRIMARY KEY (id)
+);
+CREATE INDEX IF NOT EXISTS idx_room_owner ON t_chat_room (owner_id, deleted);
+CREATE INDEX IF NOT EXISTS idx_room_update_time ON t_chat_room (update_time);
 
-CREATE TABLE IF NOT EXISTS `t_chat_message`
+CREATE TABLE IF NOT EXISTS t_chat_message
 (
-    `id`          varchar(64) NOT NULL COMMENT 'Primary key',
-    `room_id`     varchar(64) NOT NULL COMMENT 'Chat room id',
-    `sender_type` varchar(16) NOT NULL COMMENT 'USER / AGENT / SYSTEM',
-    `sender_id`   varchar(64) NOT NULL COMMENT 'User id or agent id',
-    `content`     text                 DEFAULT NULL COMMENT 'Markdown content',
-    `tool_events` json                 DEFAULT NULL COMMENT 'Tool events',
-    `create_time` datetime    NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT 'Create time',
-    PRIMARY KEY (`id`),
-    KEY `idx_msg_room_time` (`room_id`, `create_time`)
-) ENGINE = InnoDB
-  DEFAULT CHARSET = utf8mb4
-  COLLATE = utf8mb4_unicode_ci
-  COMMENT = 'Chat message';
+    id          varchar(64) NOT NULL,
+    room_id     varchar(64) NOT NULL,
+    sender_type varchar(16) NOT NULL,
+    sender_id   varchar(64) NOT NULL,
+    content     text        DEFAULT NULL,
+    tool_events jsonb       DEFAULT NULL,
+    create_time timestamp   NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id)
+);
+CREATE INDEX IF NOT EXISTS idx_msg_room_time ON t_chat_message (room_id, create_time);

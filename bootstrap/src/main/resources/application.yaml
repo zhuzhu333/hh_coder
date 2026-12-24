@@ -13,11 +13,11 @@ spring:
       max-request-size: 100MB
 
   datasource:
-    driver-class-name: com.mysql.cj.jdbc.Driver
+    driver-class-name: org.postgresql.Driver
     type: com.zaxxer.hikari.HikariDataSource
-    username: ceat
-    password: Ceat@2019
-    url: jdbc:mysql://rm-bp12230qe301uh2riio.mysql.rds.aliyuncs.com:3306/hh_coder?useUnicode=true&characterEncoding=utf-8&zeroDateTimeBehavior=convertToNull&transformedBitIsBoolean=true&allowMultiQueries=true&allowPublicKeyRetrieval=true&useSSL=false&serverTimezone=Asia/Shanghai
+    username: ${DB_USERNAME:hh_coder}
+    password: ${DB_PASSWORD:hh_coder}
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:hh_coder}?stringtype=unspecified&currentSchema=public
     hikari:
       connection-timeout: 5000
       idle-timeout: 600000
@@ -28,16 +28,16 @@ spring:
 
   data:
     redis:
-      host: ${REDIS_HOST:r-bp1kzhwglw5k8kb9lnpd.redis.rds.aliyuncs.com}
+      host: ${REDIS_HOST:localhost}
       port: ${REDIS_PORT:6379}
-      password: ${REDIS_PASSWORD:Ceat@2019}
+      password: ${REDIS_PASSWORD:}
       database: ${REDIS_DATABASE:19}
 
 hh:
   skill:
-    base-dir: ${HH_SKILL_BASE_DIR:H:/demo/hh_coder/testskill}
+    base-dir: ${HH_SKILL_BASE_DIR:D:/orca/hh_coder/testskill}
   workspace:
-    base-dir: ${HH_WORKSPACE_BASE_DIR:H:/demo/hh_coder/workspace}
+    base-dir: ${HH_WORKSPACE_BASE_DIR:D:/orca/hh_coder/workspace}
   agent:
     idle-ttl: ${HH_AGENT_IDLE_TTL:PT30M}
     cleanup-interval: ${HH_AGENT_CLEANUP_INTERVAL:PT5M}
@@ -70,5 +70,4 @@ agentscope:
     start-timeout-seconds: ${SANDBOX_START_TIMEOUT:120}
   redis:
     enabled: ${AGENTSCOPE_REDIS_ENABLED:true}
-
 

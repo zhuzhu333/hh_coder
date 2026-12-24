@@ -34,7 +34,7 @@ public interface AgentMcpConfigMapper extends BaseMapper<AgentMcpConfigDO> {
     List<String> selectMcpConfigIdsByAgentId(@Param("agentId") String agentId);
 
     @Select("""
-            SELECT CAST(COALESCE(SUM(config.server_count), 0) AS SIGNED)
+            SELECT CAST(COALESCE(SUM(config.server_count), 0) AS INTEGER)
             FROM t_agent_mcp_config binding
             INNER JOIN t_mcp_config config
                 ON config.id = binding.mcp_config_id
