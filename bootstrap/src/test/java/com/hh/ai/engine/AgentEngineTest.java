@@ -19,16 +19,23 @@ package com.hh.ai.engine;
 import com.hh.ai.agent.dao.entity.AgentDO;
 import com.hh.ai.chat.dao.entity.ChatMessageDO;
 import com.hh.ai.chat.dao.mapper.ChatMessageMapper;
+import com.hh.ai.chat.controller.vo.GraphNodeResponse;
 import com.hh.ai.chat.service.RoomSseHub;
 import com.hh.ai.config.AgentRuntimeProperties;
 import com.hh.ai.config.WorkspaceProperties;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEndEvent;
 import io.agentscope.core.event.AgentEvent;
+import io.agentscope.core.event.AgentStartEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
+import io.agentscope.core.event.ToolCallDeltaEvent;
 import io.agentscope.core.event.ToolCallStartEvent;
+import io.agentscope.core.event.ToolResultEndEvent;
 import io.agentscope.core.event.ToolResultTextDeltaEvent;
 import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.harness.agent.HarnessAgent;
@@ -42,6 +49,7 @@ import java.time.Duration;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -49,6 +57,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -124,6 +133,140 @@ class AgentEngineTest {
                 .contains("tool_use")
                 .contains("write_file")
                 .contains("created output/index.html");
+    }
+
+    @Test
+    void executeStreamEmitsFrontendContractEventsAndPersistsConsistentToolEvents() throws Exception {
+        AgentBuilder agentBuilder = mock(AgentBuilder.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        HarnessAgent harnessAgent = mock(HarnessAgent.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
+        AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
+        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(Flux.just(
+                new AgentStartEvent("room-1", "reply-1", "Planner"),
+                new TextBlockDeltaEvent("reply-1", "text", "a"),
+                new TextBlockDeltaEvent("reply-1", "text", "b"),
+                new ToolCallStartEvent("reply-1", "tool-1", "write_file"),
+                new ToolCallDeltaEvent("reply-1", "tool-1", "write_file", "{\"path\":\"output/a.txt\"}"),
+                new ToolResultTextDeltaEvent("reply-1", "tool-1", "write_file", "created"),
+                new ToolResultEndEvent("reply-1", "tool-1", "write_file", ToolResultState.SUCCESS),
+                new AgentEndEvent("reply-1")));
+        AgentEngine engine = new AgentEngine(
+                agentBuilder,
+                new SseAdapter(),
+                roomSseHub,
+                messageMapper,
+                new WorkspaceProperties(workspaceRoot.toString()),
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
+
+        engine.executeStream("room-1", agent, "write html");
+
+        ArgumentCaptor<GraphNodeResponse> sseCaptor = ArgumentCaptor.forClass(GraphNodeResponse.class);
+        verify(roomSseHub, times(8)).emit(eq("room-1"), sseCaptor.capture());
+        List<GraphNodeResponse> emitted = sseCaptor.getAllValues();
+        assertThat(emitted)
+                .extracting(GraphNodeResponse::type)
+                .containsExactly("agent_start", "text_delta", "text_delta", "tool_use", "tool_use",
+                        "tool_result", "tool_result", "agent_end");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> toolResultEndPayload = (Map<String, Object>) emitted.get(6).payload();
+        assertThat(toolResultEndPayload)
+                .containsEntry("state", "SUCCESS")
+                .containsEntry("toolCallId", "tool-1")
+                .containsEntry("toolName", "write_file");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> agentEndPayload = (Map<String, Object>) emitted.get(7).payload();
+        assertThat(agentEndPayload).containsEntry("replyId", "reply-1");
+
+        ArgumentCaptor<ChatMessageDO> captor = ArgumentCaptor.forClass(ChatMessageDO.class);
+        verify(messageMapper, times(1)).insert(captor.capture());
+        assertThat(captor.getValue().getContent()).isEqualTo("ab");
+        JsonNode toolEvents = new ObjectMapper().readTree(captor.getValue().getToolEvents());
+        assertThat(toolEvents.isArray()).isTrue();
+        assertThat(toolEvents).hasSize(4);
+        assertThat(toolEvents.get(0).path("type").asText()).isEqualTo("tool_use");
+        assertThat(toolEvents.get(3).path("type").asText()).isEqualTo("tool_result");
+        assertThat(toolEvents.get(3).path("payload").path("state").asText()).isEqualTo("SUCCESS");
+    }
+
+    @Test
+    void executeStreamEmitsFallbackAgentEndWhenUpstreamCompletesWithoutAgentEnd() {
+        AgentBuilder agentBuilder = mock(AgentBuilder.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        HarnessAgent harnessAgent = mock(HarnessAgent.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
+        AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
+        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(Flux.just(
+                new AgentStartEvent("room-1", "reply-1", "Planner"),
+                new TextBlockDeltaEvent("reply-1", "text", "partial")));
+        AgentEngine engine = new AgentEngine(
+                agentBuilder,
+                new SseAdapter(),
+                roomSseHub,
+                messageMapper,
+                new WorkspaceProperties(workspaceRoot.toString()),
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
+
+        engine.executeStream("room-1", agent, "hi");
+
+        ArgumentCaptor<GraphNodeResponse> sseCaptor = ArgumentCaptor.forClass(GraphNodeResponse.class);
+        verify(roomSseHub, times(3)).emit(eq("room-1"), sseCaptor.capture());
+        assertThat(sseCaptor.getAllValues())
+                .extracting(GraphNodeResponse::type)
+                .containsExactly("agent_start", "text_delta", "agent_end");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> fallbackPayload =
+                (Map<String, Object>) sseCaptor.getAllValues().get(2).payload();
+        assertThat(fallbackPayload).containsEntry("replyId", "reply-1");
+        ArgumentCaptor<ChatMessageDO> captor = ArgumentCaptor.forClass(ChatMessageDO.class);
+        verify(messageMapper, times(1)).insert(captor.capture());
+        assertThat(captor.getValue().getContent()).isEqualTo("partial");
+    }
+
+    @Test
+    void executeStreamEmitsErrorAndTerminalAgentEndWhenStreamFails() {
+        AgentBuilder agentBuilder = mock(AgentBuilder.class);
+        RoomSseHub roomSseHub = mock(RoomSseHub.class);
+        ChatMessageMapper messageMapper = mock(ChatMessageMapper.class);
+        HarnessAgent harnessAgent = mock(HarnessAgent.class);
+        AgentStateStore stateStore = mock(AgentStateStore.class);
+        AgentDO agent = AgentDO.builder().id("agent-1").userId("user-1").name("Planner").build();
+        when(agentBuilder.build(agent, "room-1")).thenReturn(harnessAgent);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class))).thenReturn(
+                Flux.concat(
+                        Flux.just(
+                                new AgentStartEvent("room-1", "reply-1", "Planner"),
+                                new TextBlockDeltaEvent("reply-1", "text", "partial")),
+                        Flux.error(new IllegalStateException("boom"))));
+        AgentEngine engine = new AgentEngine(
+                agentBuilder,
+                new SseAdapter(),
+                roomSseHub,
+                messageMapper,
+                new WorkspaceProperties(workspaceRoot.toString()),
+                stateStore,
+                new AgentRuntimeProperties(Duration.ofMinutes(30), Duration.ofMinutes(5)));
+
+        engine.executeStream("room-1", agent, "hi");
+
+        ArgumentCaptor<GraphNodeResponse> sseCaptor = ArgumentCaptor.forClass(GraphNodeResponse.class);
+        verify(roomSseHub, times(4)).emit(eq("room-1"), sseCaptor.capture());
+        assertThat(sseCaptor.getAllValues())
+                .extracting(GraphNodeResponse::type)
+                .containsExactly("agent_start", "text_delta", "error", "agent_end");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> errorPayload =
+                (Map<String, Object>) sseCaptor.getAllValues().get(2).payload();
+        assertThat(errorPayload).containsEntry("message", "boom");
+        ArgumentCaptor<ChatMessageDO> captor = ArgumentCaptor.forClass(ChatMessageDO.class);
+        verify(messageMapper, times(1)).insert(captor.capture());
+        assertThat(captor.getValue().getContent()).isEqualTo("partial");
     }
 
     @Test

@@ -28,7 +28,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.agent.RuntimeContext;
 import io.agentscope.core.event.AgentEndEvent;
 import io.agentscope.core.event.AgentEvent;
+import io.agentscope.core.event.AgentStartEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
+import io.agentscope.core.event.ToolCallDeltaEvent;
+import io.agentscope.core.event.ToolCallStartEvent;
+import io.agentscope.core.event.ToolResultEndEvent;
+import io.agentscope.core.event.ToolResultTextDeltaEvent;
 import io.agentscope.core.message.UserMessage;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.harness.agent.HarnessAgent;
@@ -56,6 +61,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import reactor.core.Disposable;
+import reactor.core.publisher.SignalType;
 
 @Slf4j
 @Component
@@ -89,10 +95,13 @@ public class AgentEngine {
         StringBuilder replyBuffer = new StringBuilder();
         List<GraphNodeResponse> toolEvents = new ArrayList<>();
         AtomicBoolean persisted = new AtomicBoolean(false);
+        AtomicBoolean agentEndEmitted = new AtomicBoolean(false);
         AtomicReference<ActiveStream> currentStream = new AtomicReference<>();
+        AtomicReference<String> lastReplyId = new AtomicReference<>();
 
         Disposable subscription = harnessAgent.streamEvents(new UserMessage(message), context)
-                .doOnNext(event -> collectReply(roomId, agent, event, replyBuffer, toolEvents, persisted))
+                .doOnNext(event -> collectReply(roomId, agent, event, replyBuffer, toolEvents, persisted,
+                        lastReplyId, agentEndEmitted))
                 .doOnComplete(() -> persistReply(roomId, agent, replyBuffer, toolEvents, persisted))
                 .map(event -> sseAdapter.toResponse(agent, event))
                 .doOnError(ex -> log.warn("Agent stream failed. roomId={}, agentId={}", roomId, agent.getId(), ex))
@@ -108,6 +117,16 @@ public class AgentEngine {
                     ActiveStream activeStream = currentStream.get();
                     if (activeStream != null) {
                         activeStreams.remove(cacheKey, activeStream);
+                    }
+                    // The frontend relies on agent_end (in addition to error/system) to finish its
+                    // streaming state. Guarantee one terminal agent_end when the upstream stream
+                    // completes without AgentEndEvent, including error paths converted to
+                    // onErrorResume completion. Cancellation (interrupt) is terminated by the
+                    // explicit system event instead.
+                    if (ignored == SignalType.ON_COMPLETE && agentEndEmitted.compareAndSet(false, true)) {
+                        persistReply(roomId, agent, replyBuffer, toolEvents, persisted);
+                        roomSseHub.emit(roomId,
+                                sseAdapter.toResponse(agent, new AgentEndEvent(lastReplyId.get())));
                     }
                 })
                 .subscribe(response -> roomSseHub.emit(roomId, response));
@@ -486,7 +505,12 @@ public class AgentEngine {
     }
 
     private void collectReply(String roomId, AgentDO agent, AgentEvent event, StringBuilder replyBuffer,
-                              List<GraphNodeResponse> toolEvents, AtomicBoolean persisted) {
+                              List<GraphNodeResponse> toolEvents, AtomicBoolean persisted,
+                              AtomicReference<String> lastReplyId, AtomicBoolean agentEndEmitted) {
+        String replyId = replyIdOf(event);
+        if (StringUtils.hasText(replyId)) {
+            lastReplyId.set(replyId);
+        }
         if (event instanceof TextBlockDeltaEvent deltaEvent && StringUtils.hasText(deltaEvent.getDelta())) {
             synchronized (replyBuffer) {
                 replyBuffer.append(deltaEvent.getDelta());
@@ -499,8 +523,34 @@ public class AgentEngine {
             }
         }
         if (event instanceof AgentEndEvent) {
+            agentEndEmitted.set(true);
             persistReply(roomId, agent, replyBuffer, toolEvents, persisted);
         }
+    }
+
+    private String replyIdOf(AgentEvent event) {
+        if (event instanceof AgentStartEvent startEvent) {
+            return startEvent.getReplyId();
+        }
+        if (event instanceof TextBlockDeltaEvent deltaEvent) {
+            return deltaEvent.getReplyId();
+        }
+        if (event instanceof ToolCallStartEvent toolEvent) {
+            return toolEvent.getReplyId();
+        }
+        if (event instanceof ToolCallDeltaEvent toolEvent) {
+            return toolEvent.getReplyId();
+        }
+        if (event instanceof ToolResultTextDeltaEvent resultEvent) {
+            return resultEvent.getReplyId();
+        }
+        if (event instanceof ToolResultEndEvent resultEvent) {
+            return resultEvent.getReplyId();
+        }
+        if (event instanceof AgentEndEvent endEvent) {
+            return endEvent.getReplyId();
+        }
+        return null;
     }
 
     private void persistReply(String roomId, AgentDO agent, StringBuilder replyBuffer,

@@ -39,16 +39,20 @@ import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.filesystem.spec.SandboxFilesystemSpec;
 import io.agentscope.harness.agent.middleware.SandboxLifecycleMiddleware;
 import io.agentscope.harness.agent.sandbox.SandboxContext;
+import io.agentscope.harness.agent.tools.McpServerConfig;
+import io.agentscope.harness.agent.tools.ToolsConfig;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -151,6 +155,7 @@ class AgentBuilderTest {
                 .isDirectory();
         assertThat(sandboxConfiguration.outputPath).isEqualTo(outputDirectory.toAbsolutePath().normalize());
         assertThat(harnessAgent.getStateStore()).isSameAs(stateStore);
+        assertThat(harnessAgent.getDelegate().journalEnabled()).isFalse();
         assertThat(readField(harnessAgent, "defaultSandboxContext", SandboxContext.class)).isNotNull();
         assertThat(readField(harnessAgent, "sandboxLifecycleMw", SandboxLifecycleMiddleware.class)).isNotNull();
         assertThat(harnessAgent.getDelegate().getMiddlewares())
@@ -266,6 +271,70 @@ class AgentBuilderTest {
                 .containsExactlyInAnyOrder("read_file", "write_file", "edit_file", "grep_files");
         verify(agentSkillMapper).selectSkillIdsByAgentId("agent-1");
         verify(skillPackageMapper).selectList(any());
+    }
+
+    @Test
+    void parsesAndMergesAgentScope21ToolsConfigSchemaFromFrontendJson() throws Exception {
+        Method parseToolsConfig = AgentBuilder.class.getDeclaredMethod("parseToolsConfig", String.class);
+        parseToolsConfig.setAccessible(true);
+        Method mergeToolsConfigs = AgentBuilder.class.getDeclaredMethod("mergeToolsConfigs", List.class);
+        mergeToolsConfigs.setAccessible(true);
+
+        ToolsConfig first = (ToolsConfig) parseToolsConfig.invoke(builder, """
+                {
+                  "allow": ["read_file", "dup__read"],
+                  "deny": ["session_search"],
+                  "mcpServers": {
+                    "dup": {
+                      "transport": "stdio",
+                      "command": "python",
+                      "args": ["-m", "server"],
+                      "env": {"A": "B"},
+                      "enableTools": ["read_file"],
+                      "timeout": "PT30S",
+                      "initializationTimeout": "PT10S"
+                    },
+                    "web": {
+                      "transport": "streamable-http",
+                      "url": "http://127.0.0.1:8080/mcp",
+                      "headers": {"X-Test": "1"},
+                      "queryParams": {"q": "1"},
+                      "prefixToolNames": true
+                    }
+                  }
+                }
+                """);
+        ToolsConfig second = (ToolsConfig) parseToolsConfig.invoke(builder, """
+                {
+                  "mcpServers": {
+                    "dup": {"transport": "http", "url": "http://127.0.0.1:9091/mcp"}
+                  }
+                }
+                """);
+        @SuppressWarnings("unchecked")
+        ToolsConfig merged = (ToolsConfig) mergeToolsConfigs.invoke(builder, List.of(first, second));
+
+        assertThat(merged.isStrictAllow()).isTrue();
+        assertThat(merged.getAllow()).containsExactly("read_file", "dup__read");
+        assertThat(merged.getDeny()).containsExactly("session_search");
+        assertThat(merged.getMcpServers()).containsOnlyKeys("dup", "web", "dup_2");
+        McpServerConfig stdio = merged.getMcpServers().get("dup");
+        assertThat(stdio.getTransport()).isEqualTo("stdio");
+        assertThat(stdio.getCommand()).isEqualTo("python");
+        assertThat(stdio.getArgs()).containsExactly("-m", "server");
+        assertThat(stdio.getEnv()).containsExactly(Map.entry("A", "B"));
+        assertThat(stdio.getEnableTools()).containsExactly("read_file");
+        assertThat(stdio.getTimeout()).hasSeconds(30);
+        assertThat(stdio.getInitializationTimeout()).hasSeconds(10);
+        McpServerConfig streamable = merged.getMcpServers().get("web");
+        assertThat(streamable.getTransport()).isEqualTo("streamable-http");
+        assertThat(streamable.getUrl()).isEqualTo("http://127.0.0.1:8080/mcp");
+        assertThat(streamable.getHeaders()).containsEntry("X-Test", "1");
+        assertThat(streamable.getQueryParams()).containsEntry("q", "1");
+        assertThat(streamable.isPrefixToolNames()).isTrue();
+        McpServerConfig renamed = merged.getMcpServers().get("dup_2");
+        assertThat(renamed.getTransport()).isEqualTo("http");
+        assertThat(renamed.getUrl()).isEqualTo("http://127.0.0.1:9091/mcp");
     }
 
     private <T> T readField(HarnessAgent harnessAgent, String name, Class<T> type) throws Exception {

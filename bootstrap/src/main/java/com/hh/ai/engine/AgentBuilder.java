@@ -115,7 +115,12 @@ public class AgentBuilder {
                 .sysPrompt(mergePrompt(EXECUTION_CONSTRAINT_PROMPT, agent.getSysPrompt()))
                 .model(dynamicModelFactory.createChatModel(modelConfig))
                 .stateStore(agentStateStore)
-                .disableSessionPersistence()
+                // AgentScope 2.1 enables native Thread journal persistence by default. That journal
+                // is stored through the workspace filesystem, which here is the sandbox-backed
+                // filesystem (no journal storage support) and would move session recovery out of
+                // the configured AgentStateStore. Keep 2.0's state-store-backed session
+                // persistence semantics explicitly.
+                .journalEnabled(false)
                 .workspace(workspacePath)
                 // HarnessAgent treats filesystem(spec) and abstractFilesystem(...) as mutually
                 // exclusive. We need the spec for Docker sandbox context/mounts, but need our
@@ -298,6 +303,10 @@ public class AgentBuilder {
             return null;
         }
         ToolsConfig merged = new ToolsConfig();
+        // AgentScope 2.1 keeps platform tools (subagents / background tasks / plan mode) even when
+        // an allow list is configured, unless strictAllow is set. Keep 2.0 behavior where the
+        // allow list is applied to the complete registered toolkit.
+        merged.setStrictAllow(true);
         if (!allow.isEmpty()) {
             merged.setAllow(List.copyOf(allow));
         }

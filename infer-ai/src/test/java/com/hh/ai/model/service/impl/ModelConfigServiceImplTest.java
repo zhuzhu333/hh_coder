@@ -19,14 +19,20 @@ package com.hh.ai.model.service.impl;
 import com.hh.ai.framework.context.LoginUser;
 import com.hh.ai.framework.context.UserContext;
 import com.hh.ai.model.config.DynamicModelFactory;
+import com.hh.ai.model.controller.request.ModelConfigTestRequest;
 import com.hh.ai.model.controller.vo.ModelConfigVO;
 import com.hh.ai.model.dao.entity.ModelConfigDO;
 import com.hh.ai.model.dao.mapper.ModelConfigMapper;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -83,5 +89,57 @@ class ModelConfigServiceImplTest {
                 .singleElement()
                 .extracting(ModelConfigVO::getEnabled)
                 .isEqualTo(true);
+    }
+
+    @Test
+    void testCallsOpenAiCompatibleEndpointThroughDynamicModelFactoryAndReActAgent() throws Exception {
+        String sse = "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,"
+                + "\"model\":\"test-model\",\"choices\":[{\"index\":0,"
+                + "\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n"
+                + "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,"
+                + "\"model\":\"test-model\",\"choices\":[{\"index\":0,"
+                + "\"delta\":{\"content\":\"4\"},\"finish_reason\":null}]}\n\n"
+                + "data: {\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,"
+                + "\"model\":\"test-model\",\"choices\":[{\"index\":0,"
+                + "\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+                + "data: [DONE]\n\n";
+        AtomicReference<String> requestBody = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/chat/completions", exchange -> {
+            requestBody.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] bytes = sse.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (OutputStream output = exchange.getResponseBody()) {
+                output.write(bytes);
+            }
+        });
+        server.start();
+        try {
+            UserContext.set(LoginUser.builder().userId("user-1").username("alice").role("user").build());
+            ModelConfigMapper mapper = mock(ModelConfigMapper.class);
+            ModelConfigDO config = ModelConfigDO.builder()
+                    .id("model-1")
+                    .userId("user-1")
+                    .name("Local OpenAI")
+                    .provider("openai")
+                    .apiKey("test-api-key")
+                    .endpointUrl("http://127.0.0.1:" + server.getAddress().getPort() + "/v1")
+                    .modelName("test-model")
+                    .enabled(1)
+                    .deleted(0)
+                    .build();
+            when(mapper.selectOne(any())).thenReturn(config);
+            ModelConfigServiceImpl service = new ModelConfigServiceImpl(mapper, new DynamicModelFactory());
+            ModelConfigTestRequest request = new ModelConfigTestRequest();
+            request.setId("model-1");
+
+            assertThat(service.test(request)).containsExactly("4");
+            assertThat(requestBody.get())
+                    .contains("\"model\":\"test-model\"")
+                    .contains("\"stream\":true");
+        } finally {
+            server.stop(0);
+        }
     }
 }

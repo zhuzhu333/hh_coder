@@ -82,8 +82,7 @@ public class SafeSandboxBackedFilesystem extends SandboxBackedFilesystem {
         ExecuteResponse preflight = execute(context, preflightCommand(path, overwrite), DEFAULT_WRITE_TIMEOUT_SECONDS);
         if (!preflight.isSuccess()) {
             if (preflight.output() != null && preflight.output().contains("EXISTS")) {
-                return WriteResult.fail("Cannot write to " + path
-                        + " because it already exists. Read and then make an edit, or write to a new path.");
+                return WriteResult.alreadyExists(path);
             }
             return WriteResult.fail("Failed to write file '" + path + "': " + safeOutput(preflight));
         }

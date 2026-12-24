@@ -26,11 +26,13 @@ import io.agentscope.core.event.ToolCallDeltaEvent;
 import io.agentscope.core.event.ToolCallStartEvent;
 import io.agentscope.core.event.ToolResultEndEvent;
 import io.agentscope.core.event.ToolResultTextDeltaEvent;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+@Slf4j
 @Component
 public class SseAdapter {
 
@@ -77,6 +79,11 @@ public class SseAdapter {
         if (event instanceof AgentEndEvent endEvent) {
             return response(agent, "agent_end", payload("replyId", endEvent.getReplyId()));
         }
+        // AgentScope 2.1 also emits block lifecycle events (e.g. TextBlockStart/End,
+        // ToolResultStart, ToolCallEnd, AgentResult) that the frontend does not consume.
+        // Keep the existing "event" fallback contract and log at debug for diagnostics.
+        log.debug("Unmapped agent event. type={}, eventClass={}, eventId={}",
+                event.getType(), event.getClass().getSimpleName(), event.getId());
         return response(agent, "event", payload(
                 "eventClass", event.getClass().getSimpleName(),
                 "eventId", event.getId()));
