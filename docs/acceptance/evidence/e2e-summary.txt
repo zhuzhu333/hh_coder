@@ -1,0 +1,63 @@
+App Studio M1 · E2E full regression summary (scripted model; real backend/DB/Redis/Docker/Next/Chromium)
+=======================================================================================================
+
+Command : npx playwright test   (in e2e/; real backend :9090, Next :3000, mock model :4099,
+          PostgreSQL 17 / Redis 7 via docker compose, runtime image hh-coder-app-runtime:local f04f2b58c2f5)
+Date    : 2026-12-25 01:51-01:58 Asia/Shanghai
+Log     : e2e/.artifacts/full-run.log (local, gitignored)
+Report  : e2e/.artifacts/security-report.json, e2e/.artifacts/results.json, e2e/.artifacts/playwright-report
+
+Result: 9 passed, 1 skipped (real-model.spec.ts — requires real API key; explicitly skipped, NOT counted as passed), 6.7m
+
+  ok  1  01-shell-admin 未登录守卫/注册/登录页关键元素                          (771ms)
+  ok  2  01-shell-admin admin 登录 → Atoms 首页 → 工作台预览为主 → 管理页 smoke → 旧聊天路由不可达 → 退出 (16.0s)
+  ok  3  01-shell-admin 环境自检：脚本化模型连通性 + SSE 异常失败语义            (73ms)
+  ok  4  02-app-2048 A：首页创建 → run 成功 → v1/SSE 回放(27 条)/消息/版本/文件/源码/刷新恢复/最近应用 (49.7s)
+  ok  5  02-app-2048 B：iframe 真实交互 2048 规则（合并/无效移动/WASD/方向键/触屏/计分/最高分/结束/胜利/重开/刷新） (1.1m)
+  ok  6  03-app-todo 首页创建待办 → 增删勾选/空白提示/计数/刷新保留/XSS 转义 → 源码与文件断言 (38.5s)
+  ok  7  04-modify-versions 2048 → 深色+撤销 v2 → v1↔v2 切换（源不变/数据保留/文件同步）→ 活动 run 切换忙 A020001 → 取消恢复基线 → 刷新恢复 (1.2m)
+  ok  8  05-reliability 运行中点击停止 → CANCELLED + 基线恢复 + SSE 实时不缓冲/终态回放 → 再提交；构建失败 → FAILED/可读错误/不产版本/旧版本预览 → 再提交成功 (1.9m)
+  ok  9  06-security 预览源/iframe/token、运行时容器、出网与内部阻断、宿主进程、文件穿越、跨用户隔离、日志脱敏 (42.2s)
+  -      real-model.spec.ts（默认 skip；需 E2E_REAL_MODEL=1 + REAL_MODEL_*，本次未执行）
+
+Key measured metrics (from full-run.log)
+- 02A: run SUCCEEDED; final gate buildOk=true previewOk=true pageErrors=0 consoleErrors=0 fatalConsoleErrors=0;
+       SSE replay of 27 events with seq 1..27, id==seq, event==type; Last-Event-ID/afterSeq replay verified.
+- 02B: board/merge/score/new tile/invalid move/restart/refresh/game-over/game-won verified through the iframe.
+- 03:  todo add/blank reject/toggle/delete/count/refresh/XSS-escape/corrupt-storage tolerance verified; source assertions.
+- 04:  v2 dark+undo; undo stack persisted across refresh; v1↔v2 switching keeps preview URL/port/origin unchanged,
+       files+disk+preview-module in sync, localStorage preserved, v0/v1/v2 retained; active-run activate -> A020001;
+       slow run cancelled -> v2 baseline restored, no new version, preview healthy; full page refresh recovers.
+- 05:  live SSE via Next.js streaming proxy: first event in ~25 ms; 11 live events (run_status, preview_status,
+       text_delta, tool_use, tool_result, error, run_finished); click stop -> CANCELLED converged in ~1,119 ms;
+       App.tsx partially rewritten to dark before cancel -> file API + host disk + iframe all restored to light v1,
+       no new version, board state preserved, resubmit -> v2;
+       build-failure run -> FAILED, errorCode B020002, readable message, verification buildOk=false, only v0 exists,
+       old baseline preview HTTP 200 and renders, broken App.tsx fully rolled back, error-banner readable;
+       resubmit after failure -> v1 success, error banner cleared, history retained, refresh recovers.
+- 06:  security/sandbox checks 55/55 passed (e2e/.artifacts/security-report.json), including:
+       * preview origin independent (127.0.0.1:2000x vs platform :3000), port in 20000-20999, URL/iframe src no satoken;
+       * iframe sandbox = "allow-scripts allow-same-origin allow-forms" (no top-navigation), referrer no-referrer;
+       * preview localStorage has only the app key, no satoken; document.cookie has no satoken (cookie leak fixed);
+       * preview page cannot call platform API with credentials (CORS/401, no data);
+       * container hh-app-<appId> running, labels, only /app bind + hh-app-<id>-modules volume, no docker.sock,
+         Memory 2048MB / 2 CPU / PidsLimit 256 / not privileged / network not host / 127.0.0.1:{port}->5173;
+       * app processes (npm/vite/esbuild) UID 1000 (non-root) via docker top; root entrypoint mitigation recorded;
+       * egress: https://registry.npmjs.org/-/ping reachable; host.docker.internal:{5432,6379,9090},
+         172.17.0.1:{5432,6379,9090}, 169.254.169.254:80 all unreachable; host non-loopback IPv4 cannot reach 9090/5432/6379;
+         compose PG/Redis HostIp=127.0.0.1;
+       * host has no generated-app dev server process; host output has no node_modules, no .skills-cache;
+       * file API traversal (10 variants) rejected; hidden internals not exposed/readable; valid file readable;
+       * cross-user: 11 APIs for user B on user A app all rejected with no data leak; cross-user SSE -> event:error A020004;
+         app lists separated; /chat-rooms excludes APP; legacy chat API/send rejects APP;
+         unauthenticated GET apps/file/POST runs rejected (401);
+       * secrets: /model-configs no apiKey; app/run/messages responses no mock-key/user token; mock log clean;
+         backend-log scan skipped because backend was externally started (noted).
+
+Notes
+- All new applications in this full run were created on the final runtime image f04f2b58c2f5
+  (HMR port bridge + npm retry defaults). Earlier ad-hoc containers from old images were removed before handoff.
+- The model boundary is the OpenAI-compatible scripted mock (e2e/mock-model/server.mjs); AgentScope loop,
+  AppTools, Python tool sandbox, Node runtime container, gate, version/snapshot, PostgreSQL/Redis, Next.js
+  streaming proxy and Chromium/iframe are all real.
+- Real-model acceptance was NOT executed (no real API key); see evidence doc §5.1.

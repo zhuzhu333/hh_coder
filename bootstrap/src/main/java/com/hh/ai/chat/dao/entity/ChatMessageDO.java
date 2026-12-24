@@ -48,6 +48,8 @@ public class ChatMessageDO {
 
     private String toolEvents;
 
+    private String runId;
+
     @TableField(fill = FieldFill.INSERT)
     private Date createTime;
 }

@@ -1,0 +1,172 @@
+﻿[e2e-setup] mock 模型已在运行：http://127.0.0.1:4099
+[e2e-setup] 后端已在运行：http://127.0.0.1:9090（status=401）
+[e2e-setup] 前端已在运行：http://127.0.0.1:3000（status=200）
+[e2e-setup] 前端 /api/hh 代理可用（status=401）
+[e2e-setup] admin 脚本化模型 已复用并启用（id=2136144154022150145）；真实连通性测试返回：["4"]
+[e2e-setup] 环境就绪：front=http://127.0.0.1:3000 backend=http://127.0.0.1:9090 mock=http://127.0.0.1:4099 workspace=D:\orca\hh_coder\e2e\.artifacts\workspace；全部服务已在运行
+
+Running 10 tests using 1 worker
+
+(node:4148) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `DSH Desktop --trace-warnings ...` to show where the warning was created)
+  ok  1 [chromium] › tests\01-shell-admin.spec.ts:34:3 › 认证守卫 / Atoms 主界面 / 管理页回归 › 未登录访问受保护页面跳转登录；注册页可达；登录页关键元素齐全 (771ms)
+  ok  2 [chromium] › tests\01-shell-admin.spec.ts:65:3 › 认证守卫 / Atoms 主界面 / 管理页回归 › admin 登录 → Atoms 首页（hero/模板/最近应用）→ 工作台预览为主 → 管理页 smoke → 旧聊天路由不可达 → 退出 (16.0s)
+  ok  3 [chromium] › tests\01-shell-admin.spec.ts:268:3 › 认证守卫 / Atoms 主界面 / 管理页回归 › E2E 环境自检：admin 脚本化模型已启用且连通性可用；SSE 终态回放接口可达（空 run 不适用时仅验证 404 语义） (73ms)
+[02A] 已通过 Hero 创建应用 appId=2136157802132234241
+[02A] run PREPARING (PREPARING_SANDBOX)
+[02A] run RUNNING (BUILDING)
+[02A] run VERIFYING (VERIFYING)
+[02A] run SUCCEEDED (DONE)
+[02A] run 2136157872487489538 终态=SUCCEEDED 耗时由 createTime/endTime 记录
+[02A] 最终门禁：buildOk=true previewOk=true pageErrors=0 consoleErrors=0 fatalConsoleErrors=0
+[02A] SSE 回放事件 27 条：1:run_status(QUEUED:QUEUED) 2:run_status(PREPARING:PREPARING_SANDBOX) 3:preview_status() 4:run_status(RUNNING:BUILDING) 5:tool_use(tool=execute) 6:tool_result(tool=execute ok=true) 7:tool_use(tool=execute) 8:tool_result(tool=execute ok=true) 9:tool_use(tool=execute) 10:tool_result(tool=execute ok=true) 11:tool_use(tool=app_verify) 12:verify_result(buildOk=true previewOk=true origin=tool) 13:tool_result(tool=app_verify ok=true) 14:tool_use(tool=app_console) 15:verify_result(buildOk=true previewOk=true origin=tool) 16:tool_result(tool=app_console ok=true) 17:tool_use(tool=app_preview) 18:preview_status() 19:tool_result(tool=app_preview ok=true) 20:text_delta() 21:run_status(VERIFYING:VERIFYING) 22:verify_result(buildOk=true previewOk=true origin=gate) 23:run_status(SAVING:SAVING) 24:preview_status() 25:version_created(v1) 26:run_status(SUCCEEDED:DONE) 27:run_finished(status=SUCCEEDED)
+[02A] 落子后：board=4,0,0,0 / 0,0,0,0 / 0,0,0,0 / 0,0,0,2 score=16 best=16 tiles=2
+[02A] iframe 刷新后棋盘/分数/最高分保留 ✓
+[02A] 整页刷新后应用/消息/版本/预览/棋盘恢复 ✓
+[02A] 首页最近应用 → 重新打开 → 数据保留 ✓
+[02A] 源码/文件断言通过（React 组件 + useReducer/useState + localStorage + 无远程依赖 + 磁盘一致）
+  ok  4 [chromium] › tests\02-app-2048.spec.ts:191:3 › 2048 生成闭环 › A. 首页创建 → run 成功 → v1/SSE 回放/消息/版本/文件/源码/刷新恢复/最近应用 (49.7s)
+[02B] 开局 2 块 ✓
+[02B] 2 2 2 2 左移 → 4,4,0,0 / 0,0,0,0 / 0,0,0,0 / 0,0,4,0，score=8，生成 4 ✓
+[02B] 4 4 4 0 左移 → 8,4,0,0 / 2,0,0,0 / 0,0,0,0 / 0,0,0,0 ✓
+[02B] 无效移动：不生成新块、不加分 ✓
+[02B] WASD 与方向键四方向移动/合并 ✓
+[02B] 计分累加（100+4=104）+ 最高分 + 重新开始保留最高分 ✓
+[02B] 触屏滑动四方向 ✓
+[02B] 方向键/WASD preventDefault + 结束态忽略输入 + 重新开始 ✓
+[02B] 满盘无相邻同值触发结束 + 刷新保留 + 重开保留最高分 ✓
+[02B] 2048 胜利 → 刷新保留 → 继续游戏 → 重开保留最高分 ✓
+  ok  5 [chromium] › tests\02-app-2048.spec.ts:493:3 › 2048 生成闭环 › B. 2048 规则（iframe 真实交互）：合并/无效移动/WASD/方向键/触屏/计分/最高分/结束/胜利/重开/刷新 (1.1m)
+[03] 已通过 Hero 创建待办应用 appId=2136158297928327170
+[03] run RUNNING (BUILDING)
+[03] run VERIFYING (VERIFYING)
+[03] run SUCCEEDED (DONE)
+[03] run 2136158323379363842 终态=SUCCEEDED
+[03] 空白拒绝 + 页内提示 ✓
+[03] 添加 3 条（按钮 + 回车）与顺序 ✓
+[03] 完成/取消完成与未完成计数 ✓
+[03] 删除与计数 ✓
+[03] XSS 文本转义（不执行脚本/不生成元素）✓
+[03] iframe 刷新后任务与完成状态保留 ✓
+[03] 整页刷新后应用/消息/版本/待办数据恢复 ✓
+[03] 全部完成计数 0 → 删除全部 → 空状态 → 刷新保留 ✓
+[03] 损坏 localStorage 容错（回退空列表，不崩溃）✓
+[03] 源码/文件断言通过（React 组件 + useReducer/useState + localStorage + 无远程依赖 + 磁盘一致）
+  ok  6 [chromium] › tests\03-app-todo.spec.ts:60:3 › 待办清单生成闭环 › 首页创建待办 → run 成功 → iframe 增删勾选/空白提示/计数/刷新保留/XSS 转义 → 源码与文件断言 (38.5s)
+[04] 已创建 2048 应用 appId=2136158456556904449
+[04] run1 RUNNING (BUILDING)
+[04] run1 VERIFYING (VERIFYING)
+[04] run1 SUCCEEDED (DONE)
+[04] v1 已就绪（浅色、无撤销、中局状态 board=[2,4] score=12）
+[04] run2 PREPARING (PREPARING_SANDBOX)
+[04] run2 RUNNING (BUILDING)
+[04] run2 VERIFYING (VERIFYING)
+[04] run2 SUCCEEDED (DONE)
+[04] run2（修改）终态=SUCCEEDED
+[04] SSE(run2) 27 条事件，包含 version_created v2 与 run_finished SUCCEEDED
+[04] v2 生效：深色主题 + 撤销按钮 + 原棋盘/分数保留 ✓
+[04] v2 规则/合并一次 + 撤销恢复棋盘/分数 ✓
+[04] 撤销栈持久化：刷新后仍可撤销并恢复棋盘/分数（最高分保留）✓
+[04] v2 撤销复活 + 胜利继续 + 重开保留最高分 ✓
+[04] 已切换到 v1（API activeVersionNo=1）
+[04] v2→v1：浅色恢复、文件/预览源码同步、origin 不变、localStorage 保留、v2 仍保留 ✓
+[04] v1→v2：深色/撤销恢复、文件/预览源码同步、origin 不变、localStorage 保留、v1 仍保留 ✓
+[04] 活动 run 时 POST activate → code=A020001 message=POST /apps/2136158456556904449/versions/2136158573267607554/activate -> code=A020001 status=200: 应用正在构建中，请等待当前运行结束或先停止
+[04] 取消接口返回 status=RUNNING
+[04] run3 RUNNING (BUILDING)
+[04] run3 CANCELLED (DONE)
+[04] 活动 run 切换忙 A020001 → 取消 → 回到 v2 基线、无新版本、旧版本保留、预览可用 ✓
+[04] 整页刷新：v2 激活/深色/撤销/棋盘/消息/版本/运行历史/预览全部恢复 ✓
+  ok  7 [chromium] › tests\04-modify-versions.spec.ts:86:3 › 修改 / 版本切换 / 并发互斥 › 2048 → 深色+撤销 v2 → 撤销/规则/刷新 → v1↔v2 切换（源不变/数据保留/文件同步）→ 活动 run 时切换忙/取消恢复基线 → 刷新恢复 (1.2m)
+[05] 基线应用就绪 appId=2136158759805083650 v1=2136158881855135745 preview=http://127.0.0.1:20033
+[05] 慢速 run 2136158912444194817 已进入 RUNNING，开始实时 SSE 订阅（经前端 :3000 同源代理）
+[05] SSE(代理) 首事件延迟 25ms，已收到类型：run_status,preview_status
+[05] 取消前：App.tsx 已被部分改写为深色；SSE 实时类型=run_status,preview_status,text_delta,tool_use,tool_result
+[05] 取消流程 run RUNNING (BUILDING)
+[05] 取消流程 run CANCELLED (DONE)
+[05] 点击停止后 1119ms 收敛为 CANCELLED（run=2136158912444194817）
+[05] 实时 SSE 共 11 条事件（首事件 25ms，endedBy=stop）：run_status,preview_status,text_delta,tool_use,tool_result,error,run_finished
+[05] 取消后：v1 基线恢复（浅色/无撤销/无新版本/文件+磁盘回滚/预览可用/棋盘保留/可再输入）✓
+[05] 再提交 run PREPARING (PREPARING_SANDBOX)
+[05] 再提交 run RUNNING (BUILDING)
+[05] 再提交 run VERIFYING (VERIFYING)
+[05] 再提交 run SUCCEEDED (DONE)
+[05] 取消后再提交 2048 → 成功 v2（父 v1、预览同源、棋盘保留）✓
+[05] 构建失败 run QUEUED (QUEUED)
+[05] 构建失败 run RUNNING (BUILDING)
+[05] 构建失败 run VERIFYING (VERIFYING)
+[05] 构建失败 run FAILED (DONE)
+[05] 构建失败 run 终态=FAILED errorCode=B020002 errorMessage=平台验证未通过：构建失败，请查看构建输出并修复错误
+[05] 构建失败 SSE 事件：1:run_status 2:run_status 3:preview_status 4:run_status 5:tool_use 6:tool_result 7:tool_use 8:verify_result 9:tool_result 10:tool_use 11:verify_result 12:tool_result 13:text_delta 14:run_status 15:verify_result 16:error 17:run_status 18:run_finished
+[05] 构建失败：FAILED + 可读错误码/信息 + 无新版本 + v0 预览 200 + 文件完整回滚 ✓
+[05] 失败 UI error-banner：平台验证未通过：构建失败，请查看构建输出并修复错误
+[05] 失败后再提交 run PREPARING (PREPARING_SANDBOX)
+[05] 失败后再提交 run RUNNING (BUILDING)
+[05] 失败后再提交 run VERIFYING (VERIFYING)
+[05] 失败后再提交 run SUCCEEDED (DONE)
+[05] 失败后再提交 2048 → 成功 v1（父 v0、错误横幅消失、旧失败记录保留、预览可用）✓
+[05] 失败应用刷新后恢复成功态、错误横幅消失、失败历史保留 ✓
+  ok  8 [chromium] › tests\05-reliability.spec.ts:52:3 › 取消 / 构建失败 / 恢复 › 运行中点击停止 → CANCELLED + 基线恢复 + SSE 实时不缓冲/终态回放 → 可再提交；构建失败 → FAILED/可读错误/不产版本/旧版本预览 → 再提交成功 (1.9m)
+[security] appId=2136159239885119490 userId=2136159239436328961 preview=http://127.0.0.1:20035 outputDir=D:\orca\hh_coder\workspace\2136159239436328961\2136159239885119490\output
+PASS [security] preview.origin-independent — previewOrigin=http://127.0.0.1:20035 frontOrigin=http://127.0.0.1:3000
+PASS [security] preview.port-in-range — port=20035
+PASS [security] platform.localStorage-has-token — 平台源(3000) localStorage.satoken 存在（len=36，不回显）
+PASS [security] preview.url-no-satoken — url=http://127.0.0.1:20035
+PASS [security] iframe.sandbox — sandbox="allow-scripts allow-same-origin allow-forms"
+PASS [security] iframe.referrer-no-referrer — referrerpolicy="no-referrer"
+PASS [security] iframe.src-no-token — src=http://127.0.0.1:20035
+PASS [security] preview.html-200 — status=200
+PASS [security] preview.html-no-secrets — HTML 不含平台 token / satoken / mock-key
+PASS [security] preview.module-no-secrets — moduleLen=32062
+PASS [security] preview.localStorage-isolated — localStorageKeys=[hh-2048-game-state] satokenInStorage=false satokenInCookie=false cookieNames=[]
+PASS [security] preview.cannot-call-platform-api — {"reachable":false,"status":0,"code":null,"leaked":false,"error":"TypeError: Failed to fetch"}
+PASS [security] docker.app-container-exists — containers=hh-app-2136159239885119490|2136159239885119490|Up 32 seconds ; hh-app-2136159036893388801|2136159036893388801|Up About a minute ; hh-app-2136158759805083650|2136158759805083650|Up 2 minutes ; hh-app-2136158456556904449|2136158456556904449|Up 3 minutes ; hh-app-2136158297928327170|2136158297928327170|Up 4 minutes ; hh-app-2136158007355334657|2136158007355334657|Up 5 minutes ; hh-app-2136157802132234241|2136157802132234241|Up 6 minutes ; hh-app-2136157730883592193|2136157730883592193|Up 6 minutes ; hh-app-2136157493280464897|2136157493280464897|Up 7 minutes ; hh-app-2136156684933173250|2136156684933173250|Up 10 minutes ; hh-app-2136155848039501825|2136155848039501825|Up 14 minutes ; hh-app-2136155530664906753|2136155530664906753|Up 15 minutes ; hh-app-2136154992560869378|2136154992560869378|Up 12 minutes ; hh-app-2136154701631361025|2136154701631361025|Up 18 minutes ; hh-app-2136154357916536834|2136154357916536834|Up 19 minutes ; hh-app-2136154116790194178|2136154116790194178|Up 20 minutes ; hh-app-2136153818977804290|2136153818977804290|Up 22 minutes ; hh-app-2136153447001759746|2136153447001759746|Up 23 minutes ; hh-app-2136152884864360449|2136152884864360449|Up 25 minutes ; hh-app-2136152539618615297|2136152539618615297|Up 27 minutes ; hh-app-2136152231878336514|2136152231878336514|Up 28 minutes ; hh-app-2136152009244680194|2136152009244680194|Up 29 minutes ; hh-app-2136151439905738754|2136151439905738754|Up 31 minutes ; hh-app-2136151265527549953|2136151265527549953|Up 32 minutes ; hh-app-2136151103396728833|2136151103396728833|Up 32 minutes ; hh-app-2136150845459615745|2136150845459615745|Up 33 minutes ; hh-app-2136150840476782594|2136150840476782594|Up 33 minutes ; hh-app-2136150686793289729|2136150686793289729|Up 34 minutes ; hh-app-2136150164984123394|2136150164984123394|Up 36 minutes ; hh-app-2136150031806582786|2136150031806582786|Up 37 minutes ; hh-app-2136149926609244161|2136149926609244161|Up 37 minutes ; hh-app-2136149757490712578|2136149757490712578|Up 38 minutes ; hh-app-2136149393001500673|2136149393001500673|Exited (1) 33 minutes ago ; hh-app-2136148872408682497|2136148872408682497|Exited (1) 40 minutes ago ; hh-app-2136148871330746370|2136148871330746370|Exited (1) 40 minutes ago
+PASS [security] docker.app-container-naming — names=[hh-app-2136159239885119490,hh-app-2136159036893388801,hh-app-2136158759805083650,hh-app-2136158456556904449,hh-app-2136158297928327170,hh-app-2136158007355334657,hh-app-2136157802132234241,hh-app-2136157730883592193,hh-app-2136157493280464897,hh-app-2136156684933173250,hh-app-2136155848039501825,hh-app-2136155530664906753,hh-app-2136154992560869378,hh-app-2136154701631361025,hh-app-2136154357916536834,hh-app-2136154116790194178,hh-app-2136153818977804290,hh-app-2136153447001759746,hh-app-2136152884864360449,hh-app-2136152539618615297,hh-app-2136152231878336514,hh-app-2136152009244680194,hh-app-2136151439905738754,hh-app-2136151265527549953,hh-app-2136151103396728833,hh-app-2136150845459615745,hh-app-2136150840476782594,hh-app-2136150686793289729,hh-app-2136150164984123394,hh-app-2136150031806582786,hh-app-2136149926609244161,hh-app-2136149757490712578,hh-app-2136149393001500673,hh-app-2136148872408682497,hh-app-2136148871330746370]
+PASS [security] container.running — State.Running=true
+PASS [security] container.labels — managed=true app=2136159239885119490 user=2136159239436328961 (expect user=2136159239436328961)
+PASS [security] container.mounts-app-root-only —  mounts=[bind:D:\orca\hh_coder\workspace\2136159239436328961\2136159239885119490\output->/app , volume:/var/lib/docker/volumes/hh-app-2136159239885119490-modules/_data->/app/node_modules]
+PASS [security] container.binds-no-sensitive — binds=[D:\orca\hh_coder\workspace\2136159239436328961\2136159239885119490\output:/app ; hh-app-2136159239885119490-modules:/app/node_modules]
+PASS [security] container.resource-limits — memory=2048MB cpus=2 pids=256
+PASS [security] container.not-privileged — Privileged=false
+PASS [security] container.network-not-host — NetworkMode=bridge PidMode= IpcMode=private
+PASS [security] container.ports-loopback-only — bindings=127.0.0.1:20035->5173/tcp
+PASS [security] container.port-matches-preview — 5173/tcp -> 127.0.0.1:20035 (preview.port=20035)
+PASS [security] container.app-processes-non-root — 应用进程 UID=[1000:npm run dev --host 0.0.0.0 - ; 1000:node -e const net = require( ; 1000:sh -c vite --host 0.0.0.0 -- ; 1000:node /app/node_modules/.bin/ ; 1000:/app/node_modules/@esbuild/l]
+PASS [security] container.root-entrypoint-mitigation — Config.User="" exec(id -u)=0 exec(id -un)=root；容器 entrypoint/exec 为 root（已缓解：应用进程非 root；exec 仅平台固定构建/验证脚本；详见 README 已知限制）
+PASS [security] container.no-docker-socket — exists=false 
+PASS [security] container.env-no-secrets — keys=[VITE_HMR_PORT,APP_PORT,HH_EGRESS_MODE,PATH,NODE_VERSION,YARN_VERSION,DEBIAN_FRONTEND,PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD,CHROMIUM_PATH,HOME,npm_config_update_notifier,npm_config_fund,npm_config_audit,NPM_CONFIG_FETCH_RETRIES,NPM_CONFIG_FETCH_RETRY_MINTIMEOUT,NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT,NPM_CONFIG_FETCH_RETRY_FACTOR,NPM_CONFIG_FETCH_TIMEOUT]
+PASS [security] container.env-runtime-public — APP_PORT=5173 与 HH_EGRESS_MODE=public 应存在
+PASS [security] container.app-served-in-container — stdout=SELF 200 root-ok 
+PASS [security] egress.public-reachable — stdout=HTTP 200 stderr=
+PASS [security] egress.internal-blocked — targets=host.docker.internal:5432=error(ECONNREFUSED), host.docker.internal:6379=error(ECONNREFUSED), host.docker.internal:9090=error(ECONNREFUSED), 172.17.0.1:5432=error(ECONNREFUSED), 172.17.0.1:6379=error(ECONNREFUSED), 172.17.0.1:9090=error(ECONNREFUSED), 169.254.169.254:80=error(ECONNREFUSED)
+PASS [security] egress.host-gateway-blocked — host.docker.internal:5432/6379/9090 均不可达
+PASS [security] host.lan-loopback-only — lan=172.21.12.9 backend=blocked pg=blocked redis=blocked
+PASS [security] compose.pg-loopback — hh-coder-postgres: 127.0.0.1:5432->5432/tcp
+PASS [security] compose.redis-loopback — hh-coder-redis: 127.0.0.1:6379->6379/tcp
+PASS [security] host.no-app-dev-server-process — 扫描 431 个宿主进程，未发现应用 dev server / 应用根路径（vite/5173）
+PASS [security] output.no-node-modules — output 顶层=[dist,index.html,package-lock.json,package.json,src,tsconfig.json,tsconfig.node.json,vite.config.ts]
+PASS [security] output.no-skills-cache — 应用根无 .skills-cache
+PASS [security] files.traversal-rejected — 共测试 9 个越界路径，全部被拒且无内容泄漏
+PASS [security] files.download-traversal-rejected — download 越界路径全部被拒
+PASS [security] files.valid-path-readable — len=6684
+PASS [security] files.hidden-internals-not-exposed — paths=[src/components/AppHeader.tsx,src/components/IdeaStudio.tsx,src/components/NextSteps.tsx,src/components/ReadyPanel.tsx,src/App.tsx,src/game.ts,src/index.css,src/main.tsx,index.html,package-lock.json,package.json,tsconfig.json,tsconfig.node.json,vite.config.ts]
+PASS [security] files.hidden-internals-unreadable — node_modules/.skills-cache/dist/.notes.json 直接读取均被拒
+PASS [security] isolation.user-b-cannot-access-app-a — 11 个跨用户 API 全部被拒且无数据泄漏
+PASS [security] isolation.cross-user-sse-forbidden — status=200 body=event:error
+data:{"appId":"2136159239885119490","runId":"2136159282465693698","seq":0,"type":"error","agentId":null,"nam
+PASS [security] isolation.app-lists-separated — B 应用数=0，A 应用数=1
+PASS [security] isolation.chat-rooms-exclude-app — GET /chat-rooms status=200
+PASS [security] isolation.legacy-chat-api-rejects-app — GET /chat-rooms/{appId}/messages -> status=200 body={"code":"A000001","message":"应用房间不支持聊天室接口，请使用应用工坊接口","data":null,"requestId":null,"success":false}
+PASS [security] isolation.legacy-chat-send-rejects-app — POST /chat-rooms/{appId}/messages -> status=200 body={"code":"A000001","message":"应用房间不支持聊天室接口，请使用应用工坊接口","data":null,"requestId":null,"success":false}
+PASS [security] auth.unauthenticated-rejected — 未登录访问应用/文件/提交 run 全部被拒
+PASS [security] isolation.no-side-effects-on-app-a — activeVersionNo=1 runs=1
+PASS [security] secrets.model-api-no-apikey — GET /model-configs 响应不含 apiKey/mock-key
+PASS [security] secrets.api-responses-no-secrets — app/run/messages 响应均不含 mock-key 与用户 token（含平台 UI 会话 token）
+PASS [security] secrets.mock-log-clean — mock.log 大小=119149B
+PASS [security] secrets.backend-log-no-apikey-or-token — 后端由外部启动（无 .artifacts/logs/backend.log）；本次跳过日志文件检查（README 已标注）
+[security] 检查完成：55/55 通过，报告=D:\orca\hh_coder\e2e\.artifacts\security-report.json
+  ok  9 [chromium] › tests\06-security.spec.ts:232:3 › 安全边界与沙箱隔离 › 预览源/iframe/token、运行时容器、出网与内部阻断、宿主进程、文件穿越、跨用户隔离、日志脱敏 (42.2s)
+  -  10 [chromium] › tests\real-model.spec.ts:102:3 › 真实模型验收（手动/定时 workflow） › 真实模型生成 2048 → 修改（深色+撤销）→ v2；结构/交互/刷新证据记录
+
+  1 skipped
+  9 passed (6.7m)

@@ -19,6 +19,7 @@ package com.hh.ai;
 import com.hh.ai.config.AgentRuntimeProperties;
 import com.hh.ai.config.SkillCenterProperties;
 import com.hh.ai.config.WorkspaceProperties;
+import com.hh.ai.app.config.AppProperties;
 import com.mzt.logapi.starter.annotation.EnableLogRecord;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.SpringApplication;
@@ -32,14 +33,16 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 @SpringBootApplication
 @EnableScheduling
 @EnableLogRecord(tenant = "hh_coder", proxyTargetClass = true)
-@EnableConfigurationProperties({SkillCenterProperties.class, WorkspaceProperties.class, AgentRuntimeProperties.class})
+@EnableConfigurationProperties({SkillCenterProperties.class, WorkspaceProperties.class, AgentRuntimeProperties.class,
+        AppProperties.class})
 @MapperScan(basePackages = {
         "com.hh.ai.user.dao.mapper",
         "com.hh.ai.model.dao.mapper",
         "com.hh.ai.agent.dao.mapper",
         "com.hh.ai.chat.dao.mapper",
         "com.hh.ai.agent.mcp.dao.mapper",
-        "com.hh.ai.agent.skill.dao.mapper"
+        "com.hh.ai.agent.skill.dao.mapper",
+        "com.hh.ai.app.dao.mapper"
 })
 public class HhApplication {
 

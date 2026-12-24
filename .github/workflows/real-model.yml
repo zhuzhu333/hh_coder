@@ -1,0 +1,127 @@
+name: Real Model Acceptance
+
+# 真实模型验收（§8.2 / §8.4 / §9.3 第 5 点）：不进入普通 PR 门禁；仅手动 workflow_dispatch 或每周定时。
+# 使用仓库 secrets：REAL_MODEL_API_KEY / REAL_MODEL_BASE_URL / REAL_MODEL_NAME（可选 REAL_MODEL_PROVIDER，默认 custom）。
+# 若 secrets 缺失：明确失败并输出“未执行”原因，绝不伪造通过；结果与证据通过 artifact 留存。
+# 真实 API Key 只经环境变量传入后端模型配置（不打印、不写入报告/源码/快照）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      note:
+        description: '本次真实模型验收说明（可选）'
+        required: false
+        default: ''
+  schedule:
+    # 每周一 02:00 UTC（北京时间 10:00）运行一次真实模型验收
+    - cron: '0 2 * * 1'
+
+concurrency:
+  group: real-model-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '24'
+  JAVA_VERSION: '25'
+
+jobs:
+  real-model:
+    name: real-model · 2048 生成 + 修改（真实模型，非 mock）
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check required secrets (fail explicitly when missing; never fake a pass)
+        env:
+          REAL_MODEL_API_KEY: ${{ secrets.REAL_MODEL_API_KEY }}
+          REAL_MODEL_BASE_URL: ${{ secrets.REAL_MODEL_BASE_URL }}
+          REAL_MODEL_NAME: ${{ secrets.REAL_MODEL_NAME }}
+        run: |
+          missing=""
+          [ -n "$REAL_MODEL_API_KEY" ] || missing="$missing REAL_MODEL_API_KEY"
+          [ -n "$REAL_MODEL_BASE_URL" ] || missing="$missing REAL_MODEL_BASE_URL"
+          [ -n "$REAL_MODEL_NAME" ] || missing="$missing REAL_MODEL_NAME"
+          if [ -n "$missing" ]; then
+            echo "::error::真实模型验收未执行（UNEXECUTED）：缺少 GitHub secrets:$missing。本 workflow 不会伪造通过；请在仓库 Settings → Secrets and variables → Actions 配置后重新运行。"
+            echo "REAL_MODEL_ACCEPTANCE=UNEXECUTED missing:$missing" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "REAL_MODEL_ACCEPTANCE=EXECUTING model=$REAL_MODEL_NAME" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Set up JDK 25 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            front/package-lock.json
+            e2e/package-lock.json
+
+      - name: Start PostgreSQL 17 / Redis 7 (docker compose, loopback-bound)
+        run: docker compose up -d --wait
+
+      - name: Build application runtime image (hh-coder-app-runtime:local)
+        run: docker build -t hh-coder-app-runtime:local docker/app-runtime
+
+      - name: Build backend jar (mvn -B -DskipTests package)
+        run: mvn -B -DskipTests package
+
+      - name: Build frontend (npm ci + next build)
+        working-directory: front
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Install e2e dependencies and Chromium
+        working-directory: e2e
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Run real-model acceptance spec (2048 create → dark+undo modify → v1/v2)
+        working-directory: e2e
+        env:
+          E2E_REAL_MODEL: '1'
+          # 由 globalSetup 自动拉起 mock（仅用于 admin 连通性自检、不参与真实模型生成）、后端与前端
+          E2E_NO_AUTOSTART: '0'
+          REAL_MODEL_API_KEY: ${{ secrets.REAL_MODEL_API_KEY }}
+          REAL_MODEL_BASE_URL: ${{ secrets.REAL_MODEL_BASE_URL }}
+          REAL_MODEL_NAME: ${{ secrets.REAL_MODEL_NAME }}
+          REAL_MODEL_PROVIDER: ${{ secrets.REAL_MODEL_PROVIDER || 'custom' }}
+        run: npx playwright test tests/real-model.spec.ts --reporter=list,html,json
+
+      - name: Real-model result summary
+        if: always()
+        run: |
+          if [ -f e2e/.artifacts/real-model-report.json ]; then
+            echo "REAL_MODEL_ACCEPTANCE=EXECUTED report=e2e/.artifacts/real-model-report.json" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "REAL_MODEL_ACCEPTANCE=NO_REPORT（用例未完成/未执行；请查看失败日志与 artifact，不得视为通过）" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Collect compose logs
+        if: always()
+        run: docker compose logs --no-color > e2e/.artifacts/logs/compose.log 2>&1
+
+      - name: Upload real-model evidence (report, screenshots, traces, logs)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-model-evidence
+          path: |
+            e2e/.artifacts/real-model-report.json
+            e2e/.artifacts/screenshots
+            e2e/.artifacts/playwright-report
+            e2e/.artifacts/results.json
+            e2e/.artifacts/test-results
+            e2e/.artifacts/logs
+          if-no-files-found: ignore
+          retention-days: 30

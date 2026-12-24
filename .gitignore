@@ -1,5 +1,7 @@
 target/
 *.log
+logs/
+workspace/
 !.mvn/wrapper/maven-wrapper.jar
 !**/src/main/**/target/
 !**/src/test/**/target/

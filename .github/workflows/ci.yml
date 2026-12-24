@@ -1,0 +1,262 @@
+name: CI
+
+# M1 应用工坊门禁：backend / app-runtime / frontend / e2e。
+# 硬要求：任何测试或构建失败都会让对应 job 失败并阻断合并；不使用任何失败忽略开关、
+# 不在测试步骤强制成功退出、不靠跳过测试让流水线变绿。仅 artifact 上传使用 if: always()。
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '24'
+  JAVA_VERSION: '25'
+  HH_WORKSPACE_BASE_DIR: ${{ github.workspace }}/workspace
+  HH_SKILL_BASE_DIR: ${{ github.workspace }}/testskill
+
+jobs:
+  # ==========================================================================
+  # backend：JDK 25 + 真实 PostgreSQL 17 / Redis 7（docker compose）+ mvn -B verify
+  # 单元测试 + 真实 PG/Redis 集成测试；真实 Docker 运行时测试由 app-runtime job 开启（HH_DOCKER_TESTS=true）。
+  # ==========================================================================
+  backend:
+    name: backend · JDK 25 + mvn verify (PG17/Redis7)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 25 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      - name: Start PostgreSQL 17 / Redis 7 (docker compose, loopback-bound)
+        run: docker compose up -d --wait
+
+      - name: Pull auxiliary test image (redis:7-alpine, used by real-Docker runtime tests)
+        run: docker pull redis:7-alpine
+
+      - name: Prepare workspace dirs
+        run: mkdir -p workspace
+
+      - name: mvn -B verify
+        env:
+          DB_HOST: 127.0.0.1
+          DB_PORT: '5432'
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: '6379'
+        run: mvn -B verify
+
+      - name: Dump compose logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+
+  # ==========================================================================
+  # app-runtime：构建应用运行时镜像（hh-coder-app-runtime:local），开启 HH_DOCKER_TESTS=true
+  # 运行真实 Docker 运行时集成测试（真实容器构建/预览/版本恢复）。
+  # ==========================================================================
+  app-runtime:
+    name: app-runtime · Docker runtime image + real-Docker integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 25 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      - name: Start PostgreSQL 17 / Redis 7 (docker compose, loopback-bound)
+        run: docker compose up -d --wait
+
+      - name: Pull auxiliary test image (redis:7-alpine, used by real-Docker runtime tests)
+        run: docker pull redis:7-alpine
+
+      - name: Build application runtime image (hh-coder-app-runtime:local)
+        run: docker build -t hh-coder-app-runtime:local docker/app-runtime
+
+      - name: Prepare workspace dirs
+        run: mkdir -p workspace
+
+      - name: Real-Docker backend tests (HH_DOCKER_TESTS=true)
+        env:
+          HH_DOCKER_TESTS: 'true'
+          DB_HOST: 127.0.0.1
+          DB_PORT: '5432'
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: '6379'
+        run: mvn -B -pl bootstrap -am test
+
+      - name: Show application runtime containers on failure
+        if: failure()
+        run: |
+          docker ps -a --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
+          docker compose logs --no-color
+
+  # ==========================================================================
+  # frontend：Node 24；npm ci → lint → Next.js 生产构建 → Vitest/RTL。
+  # ==========================================================================
+  frontend:
+    name: frontend · Node 24 lint/build/test (Next.js App Router)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: front
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: front/package-lock.json
+
+      - name: npm ci
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint (oxlint)
+        run: npm run lint
+
+      - name: Build (next build)
+        run: npm run build
+
+      - name: Unit/component tests (vitest)
+        run: npm test
+
+  # ==========================================================================
+  # e2e：真实后端/AgentScope/Docker 运行时/Next.js/Chromium；模型边界为脚本化 mock（不调用真实模型 API）。
+  # 显式启动 mock(:4099)/后端(:9090)/前端(:3000)，E2E_NO_AUTOSTART=1 让 globalSetup 只校验可达性；
+  # 失败时上传 Playwright 报告/trace/截图/服务日志/安全报告。
+  # ==========================================================================
+  e2e:
+    name: e2e · Playwright (real backend/runtime/browser, scripted model)
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 25 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+          cache: maven
+
+      - name: Set up Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            front/package-lock.json
+            e2e/package-lock.json
+
+      - name: Start PostgreSQL 17 / Redis 7 (docker compose, loopback-bound)
+        run: docker compose up -d --wait
+
+      - name: Build application runtime image (hh-coder-app-runtime:local)
+        run: docker build -t hh-coder-app-runtime:local docker/app-runtime
+
+      - name: Build backend jar (mvn -B -DskipTests package)
+        run: mvn -B -DskipTests package
+
+      - name: Build frontend (npm ci + next build)
+        working-directory: front
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Install e2e dependencies and Chromium
+        working-directory: e2e
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      - name: Fixture unit tests (2048 rules / todo reducer) + mock model protocol self-test
+        working-directory: e2e
+        run: |
+          npm run test:fixtures
+          npm run mock:selftest
+
+      - name: Prepare artifact dirs
+        run: mkdir -p e2e/.artifacts/logs workspace
+
+      - name: Start mock model server (:4099)
+        run: |
+          nohup env MOCK_MODEL_LOG="$PWD/e2e/.artifacts/logs/mock.log" node e2e/mock-model/server.mjs > e2e/.artifacts/logs/mock.stdout.log 2>&1 &
+          echo $! > e2e/.artifacts/logs/mock.pid
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:4099/health > /dev/null 2>&1; then ready=1; break; fi
+            sleep 1
+          done
+          if [ "${ready:-0}" != "1" ]; then echo "mock 模型服务未就绪"; cat e2e/.artifacts/logs/mock.stdout.log; exit 1; fi
+          curl -fsS http://127.0.0.1:4099/health
+
+      - name: Start backend (:9090)
+        run: |
+          nohup env HH_WORKSPACE_BASE_DIR="$PWD/workspace" HH_SKILL_BASE_DIR="$PWD/testskill" DB_HOST=127.0.0.1 DB_PORT=5432 REDIS_HOST=127.0.0.1 REDIS_PORT=6379 \
+            java -jar bootstrap/target/bootstrap-1.0-SNAPSHOT.jar > e2e/.artifacts/logs/backend.log 2>&1 &
+          echo $! > e2e/.artifacts/logs/backend.pid
+          code="000"
+          for i in $(seq 1 120); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:9090/api/hh/user/me || echo "000")
+            if [ "$code" = "401" ] || [ "$code" = "200" ]; then break; fi
+            sleep 2
+          done
+          echo "backend /api/hh/user/me -> HTTP $code"
+          if [ "$code" != "401" ] && [ "$code" != "200" ]; then echo "后端未就绪"; tail -n 80 e2e/.artifacts/logs/backend.log; exit 1; fi
+
+      - name: Start frontend (:3000, next start)
+        working-directory: front
+        run: |
+          nohup npm run start > ../e2e/.artifacts/logs/frontend.log 2>&1 &
+          echo $! > ../e2e/.artifacts/logs/frontend.pid
+          code="000"
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/ || echo "000")
+            if [ "$code" = "200" ]; then break; fi
+            sleep 2
+          done
+          echo "frontend / -> HTTP $code"
+          if [ "$code" != "200" ]; then echo "前端未就绪"; tail -n 80 ../e2e/.artifacts/logs/frontend.log; exit 1; fi
+
+      - name: Run Playwright E2E (real stack; scripted model only at the model boundary)
+        working-directory: e2e
+        env:
+          E2E_NO_AUTOSTART: '1'
+          E2E_RUN_TIMEOUT_MS: '480000'
+        run: npx playwright test --reporter=list,html,json
+
+      - name: Collect compose logs
+        if: always()
+        run: docker compose logs --no-color > e2e/.artifacts/logs/compose.log 2>&1
+
+      - name: Upload E2E artifacts (report, results, traces, screenshots, logs, security report)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-artifacts
+          path: |
+            e2e/.artifacts/playwright-report
+            e2e/.artifacts/results.json
+            e2e/.artifacts/test-results
+            e2e/.artifacts/logs
+            e2e/.artifacts/screenshots
+            e2e/.artifacts/security-report.json
+            e2e/.artifacts/env.json
+          if-no-files-found: ignore
+          retention-days: 14

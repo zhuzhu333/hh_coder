@@ -41,5 +41,7 @@ public class ChatMessageVO {
 
     private String toolEvents;
 
+    private String runId;
+
     private Date createTime;
 }

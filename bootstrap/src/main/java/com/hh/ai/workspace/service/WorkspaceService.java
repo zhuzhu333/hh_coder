@@ -31,4 +31,19 @@ public interface WorkspaceService {
     Resource download(String chatRoomId, String relativePath);
 
     void saveNote(String chatRoomId, FileNoteRequest request);
+
+    // ------------------------------------------------------------------
+    // App Studio scoped access: only the application root ({room}/output) is visible.
+    // The caller (AppFileController) has already verified ownership of the APP room.
+    // Internal directories (node_modules/.vite/dist/.git/coverage) are hidden; notes are
+    // stored outside the application root so they never enter source snapshots.
+    // ------------------------------------------------------------------
+
+    List<WorkspaceFileVO> listAppFiles(String userId, String roomId);
+
+    String readAppTextFile(String userId, String roomId, String relativePath);
+
+    Resource downloadAppFile(String userId, String roomId, String relativePath);
+
+    void saveAppNote(String userId, String roomId, String relativePath, String note);
 }

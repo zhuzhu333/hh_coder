@@ -45,6 +45,12 @@ public class ChatRoomDO {
 
     private String agentIds;
 
+    private String roomType;
+
+    private String appTemplate;
+
+    private String activeVersionId;
+
     @TableField(fill = FieldFill.INSERT)
     private Date createTime;
 

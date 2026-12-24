@@ -37,6 +37,7 @@ import com.hh.ai.model.dao.mapper.ModelConfigMapper;
 import com.hh.ai.model.service.ModelConfigService;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.state.AgentStateStore;
+import io.agentscope.core.tool.Toolkit;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.filesystem.spec.SandboxFilesystemSpec;
 import io.agentscope.harness.agent.middleware.HarnessSkillMiddleware;
@@ -90,6 +91,15 @@ public class AgentBuilder {
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
 
     public HarnessAgent build(AgentDO agent, String roomId) {
+        return build(agent, roomId, null);
+    }
+
+    /**
+     * Builds an agent for the given room. {@code extraToolkit} lets the App Studio attach
+     * run-scoped platform tools (verify/console/screenshot/preview) on top of the default
+     * harness filesystem/shell tools; chat rooms keep using the two-argument overload.
+     */
+    public HarnessAgent build(AgentDO agent, String roomId, Toolkit extraToolkit) {
         ModelConfigDO modelConfig = loadModelConfig(agent);
         List<McpConfigDO> boundMcpConfigs = loadBoundMcpConfigs(agent);
         List<SkillPackageDO> boundSkillPackages = loadBoundSkillPackages(agent);
@@ -128,6 +138,9 @@ public class AgentBuilder {
                 // itself is injected through the custom filesystem escape hatch.
                 .abstractFilesystem(filesystem)
                 .projectGlobalSkillsDir(skillCenterProperties.basePath());
+        if (extraToolkit != null) {
+            harnessBuilder.toolkit(extraToolkit);
+        }
         installSandboxMiddleware(harnessBuilder, sandboxRuntime.middleware());
         if (toolsConfig != null) {
             harnessBuilder.toolsConfig(toolsConfig);

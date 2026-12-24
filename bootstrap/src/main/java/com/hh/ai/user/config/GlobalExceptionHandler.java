@@ -16,12 +16,16 @@
  */
 package com.hh.ai.user.config;
 
+import cn.dev33.satoken.exception.NotLoginException;
 import com.hh.ai.framework.convention.Result;
 import com.hh.ai.framework.errorcode.BaseErrorCode;
 import com.hh.ai.framework.exception.AbstractException;
 import com.hh.ai.framework.web.Results;
+import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.catalina.connector.ClientAbortException;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
@@ -44,6 +48,25 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(AbstractException.class)
     public Result<Void> handleAbstractException(AbstractException ex) {
         return Results.failure(ex);
+    }
+
+    /**
+     * 未登录 / 登录态失效统一返回 HTTP 401，前端据此清理本地 token 并跳转登录页。
+     *
+     * <p>SSE 请求（{@code Accept: text/event-stream}）无法写出 JSON 结果，返回空体 401，
+     * 让 EventSource 立即失败而不是返回一个无法解析的 JSON 响应。该处理不改变
+     * {@code /chat-rooms/**}、{@code /apps/**} 等既有业务接口的 {@code Result} 约定。</p>
+     */
+    @ExceptionHandler(NotLoginException.class)
+    public ResponseEntity<Object> handleNotLogin(NotLoginException ex, HttpServletRequest request) {
+        String accept = request == null ? null : request.getHeader("Accept");
+        if (accept != null && accept.contains("text/event-stream")) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(new Result<Void>()
+                        .setCode("A000401")
+                        .setMessage("登录已失效，请重新登录"));
     }
 
     /**

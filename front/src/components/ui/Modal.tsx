@@ -1,64 +1,50 @@
+'use client';
+
 import { X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 
 interface ModalProps {
   open: boolean;
   title: string;
   onClose: () => void;
   children: ReactNode;
+  wide?: boolean;
 }
 
-export function Modal({ open, title, onClose, children }: ModalProps) {
+export function Modal({ open, title, onClose, children, wide = false }: ModalProps) {
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [open, onClose]);
+
   if (!open) {
     return null;
   }
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(0,0,0,0.3)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 999,
-        padding: 16,
-      }}
-      onClick={onClose}
-    >
+    <div className="modal-backdrop" onClick={onClose}>
       <section
-        style={{
-          width: 'min(520px, 100%)',
-          background: 'var(--color-surface)',
-          borderRadius: 'var(--radius)',
-          padding: 24,
-          boxShadow: '0 4px 24px rgba(0,0,0,0.12)',
-        }}
+        className={['modal-card', wide ? 'modal-card-wide' : ''].filter(Boolean).join(' ')}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
         onClick={(event) => event.stopPropagation()}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-          <h2 style={{ fontSize: 18, fontWeight: 600 }}>{title}</h2>
-          <button
-            type="button"
-            aria-label="关闭"
-            title="关闭"
-            onClick={onClose}
-            style={{
-              width: 32,
-              height: 32,
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              background: 'transparent',
-              color: 'var(--color-text-muted)',
-              cursor: 'pointer',
-            }}
-          >
+        <header className="modal-head">
+          <h2 className="modal-title">{title}</h2>
+          <button type="button" className="icon-btn" aria-label="关闭" title="关闭" onClick={onClose}>
             <X size={18} />
           </button>
-        </div>
-        {children}
+        </header>
+        <div className="modal-body">{children}</div>
       </section>
     </div>
   );

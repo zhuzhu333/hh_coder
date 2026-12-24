@@ -41,6 +41,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 @Slf4j
 @Service
@@ -48,6 +49,13 @@ import java.util.Map;
 public class WorkspaceServiceImpl implements WorkspaceService {
 
     private static final String NOTES_FILE = ".notes.json";
+
+    private static final String APP_NOTES_FILE = ".app-notes.json";
+
+    private static final Set<String> APP_IGNORED_DIRECTORIES = Set.of(
+            "node_modules", ".vite", "dist", ".git", "coverage", ".turbo", ".next");
+
+    private static final int APP_FILE_TEXT_PREVIEW_LIMIT = 2 * 1024 * 1024;
 
     private final WorkspaceProperties properties;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -114,6 +122,150 @@ public class WorkspaceServiceImpl implements WorkspaceService {
         } catch (IOException ex) {
             throw new ClientException("Failed to save workspace note");
         }
+    }
+
+    // ------------------------------------------------------------------
+    // App Studio scoped access (application root only)
+    // ------------------------------------------------------------------
+
+    @Override
+    public List<WorkspaceFileVO> listAppFiles(String userId, String roomId) {
+        Path appRoot = appRoot(userId, roomId);
+        try {
+            Files.createDirectories(appRoot);
+            Map<String, String> notes = readAppNotes(roomPath(userId, roomId));
+            return listAppChildren(appRoot, appRoot, notes);
+        } catch (IOException ex) {
+            throw new ClientException("Failed to list application files");
+        }
+    }
+
+    @Override
+    public String readAppTextFile(String userId, String roomId, String relativePath) {
+        Path file = resolveInsideAppRoot(userId, roomId, relativePath);
+        if (!Files.isRegularFile(file)) {
+            throw new ClientException("Application file does not exist");
+        }
+        try {
+            if (Files.size(file) > APP_FILE_TEXT_PREVIEW_LIMIT) {
+                throw new ClientException("Application file is too large to preview");
+            }
+            return Files.readString(file, StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            throw new ClientException("Failed to read application file");
+        }
+    }
+
+    @Override
+    public Resource downloadAppFile(String userId, String roomId, String relativePath) {
+        Path file = resolveInsideAppRoot(userId, roomId, relativePath);
+        if (!Files.isRegularFile(file)) {
+            throw new ClientException("Application file does not exist");
+        }
+        try {
+            return new UrlResource(file.toUri());
+        } catch (MalformedURLException ex) {
+            throw new ClientException("Failed to download application file");
+        }
+    }
+
+    @Override
+    public void saveAppNote(String userId, String roomId, String relativePath, String note) {
+        if (!StringUtils.hasText(relativePath)) {
+            throw new ClientException("Application file path cannot be empty");
+        }
+        Path file = resolveInsideAppRoot(userId, roomId, relativePath);
+        if (!Files.exists(file)) {
+            throw new ClientException("Application file does not exist");
+        }
+        Path room = roomPath(userId, roomId);
+        Map<String, String> notes = new HashMap<>(readAppNotes(room));
+        String normalizedPath = appRoot(userId, roomId).relativize(file).toString().replace('\\', '/');
+        notes.put(normalizedPath, note == null ? "" : note);
+        try {
+            Files.createDirectories(room);
+            Files.writeString(room.resolve(APP_NOTES_FILE), objectMapper.writeValueAsString(notes),
+                    StandardCharsets.UTF_8);
+        } catch (IOException ex) {
+            throw new ClientException("Failed to save application note");
+        }
+    }
+
+    private List<WorkspaceFileVO> listAppChildren(Path appRoot, Path directory, Map<String, String> notes) {
+        try (var stream = Files.list(directory)) {
+            return stream
+                    .filter(path -> !NOTES_FILE.equals(path.getFileName().toString()))
+                    .filter(path -> !(Files.isDirectory(path)
+                            && APP_IGNORED_DIRECTORIES.contains(path.getFileName().toString())))
+                    .filter(path -> !APP_NOTES_FILE.equals(path.getFileName().toString()))
+                    .filter(path -> !path.getFileName().toString().equals("_restore_stage"))
+                    .sorted(fileComparator())
+                    .map(path -> toAppVO(appRoot, path, notes))
+                    .toList();
+        } catch (IOException ex) {
+            log.warn("Failed to list application directory: {}", directory, ex);
+            return List.of();
+        }
+    }
+
+    private WorkspaceFileVO toAppVO(Path appRoot, Path path, Map<String, String> notes) {
+        String relativePath = appRoot.relativize(path).toString().replace('\\', '/');
+        boolean directory = Files.isDirectory(path);
+        return WorkspaceFileVO.builder()
+                .name(path.getFileName().toString())
+                .path(relativePath)
+                .directory(directory)
+                .size(size(path, directory))
+                .note(notes.get(relativePath))
+                .children(directory ? listAppChildren(appRoot, path, notes) : List.of())
+                .build();
+    }
+
+    private Map<String, String> readAppNotes(Path room) {
+        Path notes = room.resolve(APP_NOTES_FILE);
+        if (!Files.isRegularFile(notes)) {
+            return Map.of();
+        }
+        try {
+            return objectMapper.readValue(Files.readString(notes, StandardCharsets.UTF_8), new TypeReference<>() {});
+        } catch (IOException ex) {
+            return Map.of();
+        }
+    }
+
+    private Path roomPath(String userId, String roomId) {
+        if (!StringUtils.hasText(userId) || !StringUtils.hasText(roomId)) {
+            throw new ClientException("Invalid application workspace");
+        }
+        return properties.roomPath(userId, roomId).normalize();
+    }
+
+    private Path appRoot(String userId, String roomId) {
+        Path base = properties.basePath();
+        Path root = roomPath(userId, roomId).resolve("output").normalize();
+        if (!root.startsWith(base)) {
+            throw new ClientException("Invalid application workspace");
+        }
+        return root;
+    }
+
+    private Path resolveInsideAppRoot(String userId, String roomId, String relativePath) {
+        Path root = appRoot(userId, roomId);
+        String raw = relativePath == null ? "" : relativePath.trim();
+        if (raw.startsWith("/") || raw.startsWith("\\") || raw.matches("^[A-Za-z]:.*")) {
+            throw new ClientException("Invalid application file path");
+        }
+        Path resolved = root.resolve(raw).normalize();
+        if (!resolved.startsWith(root)) {
+            throw new ClientException("Invalid application file path");
+        }
+        Path relative = root.relativize(resolved);
+        for (Path segment : relative) {
+            if (APP_IGNORED_DIRECTORIES.contains(segment.toString())) {
+                throw new ClientException("Application file is not accessible");
+            }
+        }
+        return resolved;
     }
 
     private WorkspaceFileVO toVO(Path room, Path path, Map<String, String> notes) {

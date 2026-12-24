@@ -55,6 +55,8 @@ public class AgentDO {
 
     private String mcpConfig;
 
+    private String agentType;
+
     @TableField(fill = FieldFill.INSERT)
     private Date createTime;
 
