@@ -29,6 +29,7 @@ import com.hh.ai.agent.dao.mapper.AgentMapper;
 import com.hh.ai.agent.dao.mapper.AgentMcpConfigMapper;
 import com.hh.ai.agent.dao.mapper.AgentSkillMapper;
 import com.hh.ai.agent.service.AgentService;
+import com.hh.ai.app.enums.AppConstants;
 import com.hh.ai.engine.AgentEngine;
 import com.hh.ai.framework.context.UserContext;
 import com.hh.ai.framework.exception.ClientException;
@@ -58,6 +59,7 @@ public class AgentServiceImpl implements AgentService {
         String userId = currentUserId();
         return agentMapper.selectList(Wrappers.lambdaQuery(AgentDO.class)
                         .eq(AgentDO::getUserId, userId)
+                        .eq(AgentDO::getAgentType, AppConstants.AGENT_TYPE_CUSTOM)
                         .eq(AgentDO::getDeleted, 0)
                         .orderByDesc(AgentDO::getUpdateTime))
                 .stream()
@@ -86,6 +88,7 @@ public class AgentServiceImpl implements AgentService {
                 .modelConfigId(modelConfigId)
                 .skillPath(trimToNull(request.getSkillPath()))
                 .mcpConfig(trimToNull(request.getMcpConfig()))
+                .agentType(AppConstants.AGENT_TYPE_CUSTOM)
                 .deleted(0)
                 .build();
         agentMapper.insert(record);
@@ -161,6 +164,9 @@ public class AgentServiceImpl implements AgentService {
         if (record == null) {
             throw new ClientException("Agent does not exist");
         }
+        if (AppConstants.AGENT_TYPE_APP_BUILDER.equals(record.getAgentType())) {
+            throw new ClientException("系统内置应用构建 Agent 不可编辑或删除");
+        }
         return record;
     }
 
@@ -174,6 +180,7 @@ public class AgentServiceImpl implements AgentService {
         return agentMapper.selectList(Wrappers.lambdaQuery(AgentDO.class)
                 .in(AgentDO::getId, distinctIds)
                 .eq(AgentDO::getUserId, userId)
+                .eq(AgentDO::getAgentType, AppConstants.AGENT_TYPE_CUSTOM)
                 .eq(AgentDO::getDeleted, 0));
     }
 

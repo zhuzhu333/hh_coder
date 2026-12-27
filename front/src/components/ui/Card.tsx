@@ -1,16 +1,8 @@
 import type { CSSProperties, ReactNode } from 'react';
 
-export function Card({ children, style }: { children: ReactNode; style?: CSSProperties }) {
+export function Card({ children, className = '', style }: { children: ReactNode; className?: string; style?: CSSProperties }) {
   return (
-    <div
-      style={{
-        background: 'var(--color-surface)',
-        border: '1px solid var(--color-border)',
-        borderRadius: 'var(--radius)',
-        padding: 16,
-        ...style,
-      }}
-    >
+    <div className={['card', className].filter(Boolean).join(' ')} style={style}>
       {children}
     </div>
   );

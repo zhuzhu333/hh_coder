@@ -18,6 +18,11 @@ package com.hh.ai.chat.dao.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.hh.ai.chat.dao.entity.ChatMessageDO;
+import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Param;
 
 public interface ChatMessageMapper extends BaseMapper<ChatMessageDO> {
+
+    @Delete("DELETE FROM t_chat_message WHERE room_id = #{roomId}")
+    int deleteByRoomId(@Param("roomId") String roomId);
 }

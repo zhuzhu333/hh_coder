@@ -1,0 +1,71 @@
+App Studio M1 · Backend test execution summary (captured 2026-12-25, Asia/Shanghai)
+==============================================================================
+
+Environment
+- JDK: Temurin 25.0.5.1 (D:\java\jdk)
+- Maven: 3.9.16
+- PostgreSQL 17 / Redis 7: docker compose (127.0.0.1:5432 / 127.0.0.1:6379), database 19
+- Docker Desktop 29.10.1; runtime image hh-coder-app-runtime:local (f04f2b58c2f5)
+
+1) Default full test run (no HH_DOCKER_TESTS; Docker integration class skipped)
+   Command: mvn -B test   (at repository root; log: logs/full-test-final.log)
+   Result: BUILD SUCCESS
+   ----------------------------------------------------------------------
+   [WARNING] Tests run: 265, Failures: 0, Errors: 0, Skipped: 11
+   [INFO] BUILD SUCCESS
+   [INFO] Total time:  37.122 s
+   ----------------------------------------------------------------------
+   Breakdown (total 265):
+   - 79 existing baseline tests (main@5ad93b5)                 : all passed
+   - 52 runtime/support/config tests (T3)                      : 51 passed, 1 skipped
+       AppPropertiesTest 5, ContainerSpecTest 13, ProcessRunnerTest 9,
+       DockerCliRuntimeClientTest 8 (real redis:7-alpine container; executed),
+       AppSnapshotSupportTest 17 (1 skipped: no symlink privilege on Windows)
+   - 124 app unit tests (T5, Mockito/in-memory)                : all passed
+       AppRunStatusTest 8, AppServiceTest 26, AppRunCoordinatorTest 32,
+       AppToolsTest 16, AppEventServiceTest 12, WorkspaceAppFilesTest 13,
+       AppIsolationTest 17
+   - 10 AppStudioIntegrationTest cases (class skipped by default; see 2)
+   Skipped (11) = AppStudioIntegrationTest class disabled (10) + 1 symlink case.
+
+   NOTE: the run above was executed AFTER the final backend code changes
+   (401 handling, SSE error frame, node_modules mount point cleanup,
+   consoleCheck availability tightening, app_console ok requires no error).
+   AppToolsTest / AppEventServiceTest / AppIsolationTest / WorkspaceAppFilesTest
+   all passed in that run.
+
+1b) Full verify (tests + jar packaging)
+   Command: mvn -B verify   (log: logs/mvn-verify-final.log; backend stopped first to allow jar overwrite)
+   Result: BUILD SUCCESS
+   ----------------------------------------------------------------------
+   [WARNING] Tests run: 265, Failures: 0, Errors: 0, Skipped: 11
+   [INFO] bootstrap .......................................... SUCCESS [ 24.928 s]
+   [INFO] BUILD SUCCESS
+   [INFO] Total time:  31.515 s
+   ----------------------------------------------------------------------
+   Produced artifact: bootstrap/target/bootstrap-1.0-SNAPSHOT.jar (used for the final clean backend start)
+
+2) Real integration run (HH_DOCKER_TESTS=true)
+   Command: $env:HH_DOCKER_TESTS='true'; mvn -B -pl bootstrap -am test "-Dtest=AppStudioIntegrationTest" "-Dsurefire.failIfNoSpecifiedTests=false"
+   Log: bootstrap/target/integration-run3.log
+   Result: BUILD SUCCESS
+   ----------------------------------------------------------------------
+   [WARNING] Tests run: 10, Failures: 0, Errors: 0, Skipped: 1, Time elapsed: 28.72 s
+   [WARNING] Tests run: 10, Failures: 0, Errors: 0, Skipped: 1
+   [INFO] BUILD SUCCESS
+   ----------------------------------------------------------------------
+   Real infrastructure used: Spring Boot (RANDOM_PORT independent context),
+   PostgreSQL 17, Redis 7, real filesystem (starter copy, tar.gz snapshots,
+   workspace), real HTTP + SSE, real Docker container hh-coder-app-runtime:local.
+   Model endpoint pointed to 127.0.0.1:1 (never calls an LLM) — model boundary
+   is NOT exercised here; see E2E for the mocked-model full chain.
+   1 skipped: "missing runtime image graceful failure" (image exists on this
+   machine; verified manually before the image was built: run FAILED B020001,
+   preview ERROR, active version unchanged).
+
+3) Failure-injection / failure-blocking evidence (local)
+   - First integration run failed 4 assumptions -> mvn exited non-zero; fixed.
+   - E2E first run failed (02 A) -> Playwright exited non-zero; fixed.
+   - CI workflows contain no continue-on-error / "|| true" / forced exit 0.
+
+Detailed coverage matrix and per-case notes: bootstrap/src/test/java/com/hh/ai/app/README.md

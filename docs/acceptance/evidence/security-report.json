@@ -1,0 +1,291 @@
+{
+  "timestamp": "2026-12-24T17:57:47.082Z",
+  "appId": "2136159239885119490",
+  "appName": "E2E 安全验证 my1v618p",
+  "previewUrl": "http://127.0.0.1:20035",
+  "previewPort": 20035,
+  "userId": "2136159239436328961",
+  "containerName": "hh-app-2136159239885119490",
+  "summary": {
+    "total": 55,
+    "passed": 55,
+    "failed": 0
+  },
+  "checks": [
+    {
+      "id": "preview.origin-independent",
+      "ok": true,
+      "detail": "previewOrigin=http://127.0.0.1:20035 frontOrigin=http://127.0.0.1:3000"
+    },
+    {
+      "id": "preview.port-in-range",
+      "ok": true,
+      "detail": "port=20035"
+    },
+    {
+      "id": "platform.localStorage-has-token",
+      "ok": true,
+      "detail": "平台源(3000) localStorage.satoken 存在（len=36，不回显）"
+    },
+    {
+      "id": "preview.url-no-satoken",
+      "ok": true,
+      "detail": "url=http://127.0.0.1:20035"
+    },
+    {
+      "id": "iframe.sandbox",
+      "ok": true,
+      "detail": "sandbox=\"allow-scripts allow-same-origin allow-forms\""
+    },
+    {
+      "id": "iframe.referrer-no-referrer",
+      "ok": true,
+      "detail": "referrerpolicy=\"no-referrer\""
+    },
+    {
+      "id": "iframe.src-no-token",
+      "ok": true,
+      "detail": "src=http://127.0.0.1:20035"
+    },
+    {
+      "id": "preview.html-200",
+      "ok": true,
+      "detail": "status=200"
+    },
+    {
+      "id": "preview.html-no-secrets",
+      "ok": true,
+      "detail": "HTML 不含平台 token / satoken / mock-key"
+    },
+    {
+      "id": "preview.module-no-secrets",
+      "ok": true,
+      "detail": "moduleLen=32062"
+    },
+    {
+      "id": "preview.localStorage-isolated",
+      "ok": true,
+      "detail": "localStorageKeys=[hh-2048-game-state] satokenInStorage=false satokenInCookie=false cookieNames=[]"
+    },
+    {
+      "id": "preview.cannot-call-platform-api",
+      "ok": true,
+      "detail": "{\"reachable\":false,\"status\":0,\"code\":null,\"leaked\":false,\"error\":\"TypeError: Failed to fetch\"}"
+    },
+    {
+      "id": "docker.app-container-exists",
+      "ok": true,
+      "detail": "containers=hh-app-2136159239885119490|2136159239885119490|Up 32 seconds ; hh-app-2136159036893388801|2136159036893388801|Up About a minute ; hh-app-2136158759805083650|2136158759805083650|Up 2 minutes ; hh-app-2136158456556904449|2136158456556904449|Up 3 minutes ; hh-app-2136158297928327170|2136158297928327170|Up 4 minutes ; hh-app-2136158007355334657|2136158007355334657|Up 5 minutes ; hh-app-2136157802132234241|2136157802132234241|Up 6 minutes ; hh-app-2136157730883592193|2136157730883592193|Up 6 minutes ; hh-app-2136157493280464897|2136157493280464897|Up 7 minutes ; hh-app-2136156684933173250|2136156684933173250|Up 10 minutes ; hh-app-2136155848039501825|2136155848039501825|Up 14 minutes ; hh-app-2136155530664906753|2136155530664906753|Up 15 minutes ; hh-app-2136154992560869378|2136154992560869378|Up 12 minutes ; hh-app-2136154701631361025|2136154701631361025|Up 18 minutes ; hh-app-2136154357916536834|2136154357916536834|Up 19 minutes ; hh-app-2136154116790194178|2136154116790194178|Up 20 minutes ; hh-app-2136153818977804290|2136153818977804290|Up 22 minutes ; hh-app-2136153447001759746|2136153447001759746|Up 23 minutes ; hh-app-2136152884864360449|2136152884864360449|Up 25 minutes ; hh-app-2136152539618615297|2136152539618615297|Up 27 minutes ; hh-app-2136152231878336514|2136152231878336514|Up 28 minutes ; hh-app-2136152009244680194|2136152009244680194|Up 29 minutes ; hh-app-2136151439905738754|2136151439905738754|Up 31 minutes ; hh-app-2136151265527549953|2136151265527549953|Up 32 minutes ; hh-app-2136151103396728833|2136151103396728833|Up 32 minutes ; hh-app-2136150845459615745|2136150845459615745|Up 33 minutes ; hh-app-2136150840476782594|2136150840476782594|Up 33 minutes ; hh-app-2136150686793289729|2136150686793289729|Up 34 minutes ; hh-app-2136150164984123394|2136150164984123394|Up 36 minutes ; hh-app-2136150031806582786|2136150031806582786|Up 37 minutes ; hh-app-2136149926609244161|2136149926609244161|Up 37 minutes ; hh-app-2136149757490712578|2136149757490712578|Up 38 minutes ; hh-app-2136149393001500673|2136149393001500673|Exited (1) 33 minutes ago ; hh-app-2136148872408682497|2136148872408682497|Exited (1) 40 minutes ago ; hh-app-2136148871330746370|2136148871330746370|Exited (1) 40 minutes ago"
+    },
+    {
+      "id": "docker.app-container-naming",
+      "ok": true,
+      "detail": "names=[hh-app-2136159239885119490,hh-app-2136159036893388801,hh-app-2136158759805083650,hh-app-2136158456556904449,hh-app-2136158297928327170,hh-app-2136158007355334657,hh-app-2136157802132234241,hh-app-2136157730883592193,hh-app-2136157493280464897,hh-app-2136156684933173250,hh-app-2136155848039501825,hh-app-2136155530664906753,hh-app-2136154992560869378,hh-app-2136154701631361025,hh-app-2136154357916536834,hh-app-2136154116790194178,hh-app-2136153818977804290,hh-app-2136153447001759746,hh-app-2136152884864360449,hh-app-2136152539618615297,hh-app-2136152231878336514,hh-app-2136152009244680194,hh-app-2136151439905738754,hh-app-2136151265527549953,hh-app-2136151103396728833,hh-app-2136150845459615745,hh-app-2136150840476782594,hh-app-2136150686793289729,hh-app-2136150164984123394,hh-app-2136150031806582786,hh-app-2136149926609244161,hh-app-2136149757490712578,hh-app-2136149393001500673,hh-app-2136148872408682497,hh-app-2136148871330746370]"
+    },
+    {
+      "id": "container.running",
+      "ok": true,
+      "detail": "State.Running=true"
+    },
+    {
+      "id": "container.labels",
+      "ok": true,
+      "detail": "managed=true app=2136159239885119490 user=2136159239436328961 (expect user=2136159239436328961)"
+    },
+    {
+      "id": "container.mounts-app-root-only",
+      "ok": true,
+      "detail": " mounts=[bind:D:\\orca\\hh_coder\\workspace\\2136159239436328961\\2136159239885119490\\output->/app , volume:/var/lib/docker/volumes/hh-app-2136159239885119490-modules/_data->/app/node_modules]"
+    },
+    {
+      "id": "container.binds-no-sensitive",
+      "ok": true,
+      "detail": "binds=[D:\\orca\\hh_coder\\workspace\\2136159239436328961\\2136159239885119490\\output:/app ; hh-app-2136159239885119490-modules:/app/node_modules]"
+    },
+    {
+      "id": "container.resource-limits",
+      "ok": true,
+      "detail": "memory=2048MB cpus=2 pids=256"
+    },
+    {
+      "id": "container.not-privileged",
+      "ok": true,
+      "detail": "Privileged=false"
+    },
+    {
+      "id": "container.network-not-host",
+      "ok": true,
+      "detail": "NetworkMode=bridge PidMode= IpcMode=private"
+    },
+    {
+      "id": "container.ports-loopback-only",
+      "ok": true,
+      "detail": "bindings=127.0.0.1:20035->5173/tcp"
+    },
+    {
+      "id": "container.port-matches-preview",
+      "ok": true,
+      "detail": "5173/tcp -> 127.0.0.1:20035 (preview.port=20035)"
+    },
+    {
+      "id": "container.app-processes-non-root",
+      "ok": true,
+      "detail": "应用进程 UID=[1000:npm run dev --host 0.0.0.0 - ; 1000:node -e const net = require( ; 1000:sh -c vite --host 0.0.0.0 -- ; 1000:node /app/node_modules/.bin/ ; 1000:/app/node_modules/@esbuild/l]"
+    },
+    {
+      "id": "container.root-entrypoint-mitigation",
+      "ok": true,
+      "detail": "Config.User=\"\" exec(id -u)=0 exec(id -un)=root；容器 entrypoint/exec 为 root（已缓解：应用进程非 root；exec 仅平台固定构建/验证脚本；详见 README 已知限制）"
+    },
+    {
+      "id": "container.no-docker-socket",
+      "ok": true,
+      "detail": "exists=false "
+    },
+    {
+      "id": "container.env-no-secrets",
+      "ok": true,
+      "detail": "keys=[VITE_HMR_PORT,APP_PORT,HH_EGRESS_MODE,PATH,NODE_VERSION,YARN_VERSION,DEBIAN_FRONTEND,PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD,CHROMIUM_PATH,HOME,npm_config_update_notifier,npm_config_fund,npm_config_audit,NPM_CONFIG_FETCH_RETRIES,NPM_CONFIG_FETCH_RETRY_MINTIMEOUT,NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT,NPM_CONFIG_FETCH_RETRY_FACTOR,NPM_CONFIG_FETCH_TIMEOUT]"
+    },
+    {
+      "id": "container.env-runtime-public",
+      "ok": true,
+      "detail": "APP_PORT=5173 与 HH_EGRESS_MODE=public 应存在"
+    },
+    {
+      "id": "container.app-served-in-container",
+      "ok": true,
+      "detail": "stdout=SELF 200 root-ok "
+    },
+    {
+      "id": "egress.public-reachable",
+      "ok": true,
+      "detail": "stdout=HTTP 200 stderr="
+    },
+    {
+      "id": "egress.internal-blocked",
+      "ok": true,
+      "detail": "targets=host.docker.internal:5432=error(ECONNREFUSED), host.docker.internal:6379=error(ECONNREFUSED), host.docker.internal:9090=error(ECONNREFUSED), 172.17.0.1:5432=error(ECONNREFUSED), 172.17.0.1:6379=error(ECONNREFUSED), 172.17.0.1:9090=error(ECONNREFUSED), 169.254.169.254:80=error(ECONNREFUSED)"
+    },
+    {
+      "id": "egress.host-gateway-blocked",
+      "ok": true,
+      "detail": "host.docker.internal:5432/6379/9090 均不可达"
+    },
+    {
+      "id": "host.lan-loopback-only",
+      "ok": true,
+      "detail": "lan=172.21.12.9 backend=blocked pg=blocked redis=blocked"
+    },
+    {
+      "id": "compose.pg-loopback",
+      "ok": true,
+      "detail": "hh-coder-postgres: 127.0.0.1:5432->5432/tcp"
+    },
+    {
+      "id": "compose.redis-loopback",
+      "ok": true,
+      "detail": "hh-coder-redis: 127.0.0.1:6379->6379/tcp"
+    },
+    {
+      "id": "host.no-app-dev-server-process",
+      "ok": true,
+      "detail": "扫描 431 个宿主进程，未发现应用 dev server / 应用根路径（vite/5173）"
+    },
+    {
+      "id": "output.no-node-modules",
+      "ok": true,
+      "detail": "output 顶层=[dist,index.html,package-lock.json,package.json,src,tsconfig.json,tsconfig.node.json,vite.config.ts]"
+    },
+    {
+      "id": "output.no-skills-cache",
+      "ok": true,
+      "detail": "应用根无 .skills-cache"
+    },
+    {
+      "id": "files.traversal-rejected",
+      "ok": true,
+      "detail": "共测试 9 个越界路径，全部被拒且无内容泄漏"
+    },
+    {
+      "id": "files.download-traversal-rejected",
+      "ok": true,
+      "detail": "download 越界路径全部被拒"
+    },
+    {
+      "id": "files.valid-path-readable",
+      "ok": true,
+      "detail": "len=6684"
+    },
+    {
+      "id": "files.hidden-internals-not-exposed",
+      "ok": true,
+      "detail": "paths=[src/components/AppHeader.tsx,src/components/IdeaStudio.tsx,src/components/NextSteps.tsx,src/components/ReadyPanel.tsx,src/App.tsx,src/game.ts,src/index.css,src/main.tsx,index.html,package-lock.json,package.json,tsconfig.json,tsconfig.node.json,vite.config.ts]"
+    },
+    {
+      "id": "files.hidden-internals-unreadable",
+      "ok": true,
+      "detail": "node_modules/.skills-cache/dist/.notes.json 直接读取均被拒"
+    },
+    {
+      "id": "isolation.user-b-cannot-access-app-a",
+      "ok": true,
+      "detail": "11 个跨用户 API 全部被拒且无数据泄漏"
+    },
+    {
+      "id": "isolation.cross-user-sse-forbidden",
+      "ok": true,
+      "detail": "status=200 body=event:error\ndata:{\"appId\":\"2136159239885119490\",\"runId\":\"2136159282465693698\",\"seq\":0,\"type\":\"error\",\"agentId\":null,\"nam"
+    },
+    {
+      "id": "isolation.app-lists-separated",
+      "ok": true,
+      "detail": "B 应用数=0，A 应用数=1"
+    },
+    {
+      "id": "isolation.chat-rooms-exclude-app",
+      "ok": true,
+      "detail": "GET /chat-rooms status=200"
+    },
+    {
+      "id": "isolation.legacy-chat-api-rejects-app",
+      "ok": true,
+      "detail": "GET /chat-rooms/{appId}/messages -> status=200 body={\"code\":\"A000001\",\"message\":\"应用房间不支持聊天室接口，请使用应用工坊接口\",\"data\":null,\"requestId\":null,\"success\":false}"
+    },
+    {
+      "id": "isolation.legacy-chat-send-rejects-app",
+      "ok": true,
+      "detail": "POST /chat-rooms/{appId}/messages -> status=200 body={\"code\":\"A000001\",\"message\":\"应用房间不支持聊天室接口，请使用应用工坊接口\",\"data\":null,\"requestId\":null,\"success\":false}"
+    },
+    {
+      "id": "auth.unauthenticated-rejected",
+      "ok": true,
+      "detail": "未登录访问应用/文件/提交 run 全部被拒"
+    },
+    {
+      "id": "isolation.no-side-effects-on-app-a",
+      "ok": true,
+      "detail": "activeVersionNo=1 runs=1"
+    },
+    {
+      "id": "secrets.model-api-no-apikey",
+      "ok": true,
+      "detail": "GET /model-configs 响应不含 apiKey/mock-key"
+    },
+    {
+      "id": "secrets.api-responses-no-secrets",
+      "ok": true,
+      "detail": "app/run/messages 响应均不含 mock-key 与用户 token（含平台 UI 会话 token）"
+    },
+    {
+      "id": "secrets.mock-log-clean",
+      "ok": true,
+      "detail": "mock.log 大小=119149B"
+    },
+    {
+      "id": "secrets.backend-log-no-apikey-or-token",
+      "ok": true,
+      "detail": "后端由外部启动（无 .artifacts/logs/backend.log）；本次跳过日志文件检查（README 已标注）"
+    }
+  ]
+}

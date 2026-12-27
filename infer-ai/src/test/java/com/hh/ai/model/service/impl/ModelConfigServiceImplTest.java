@@ -19,7 +19,9 @@ package com.hh.ai.model.service.impl;
 import com.hh.ai.framework.context.LoginUser;
 import com.hh.ai.framework.context.UserContext;
 import com.hh.ai.model.config.DynamicModelFactory;
+import com.hh.ai.model.controller.request.ModelConfigCreateRequest;
 import com.hh.ai.model.controller.request.ModelConfigTestRequest;
+import com.hh.ai.model.controller.request.ModelConfigUpdateRequest;
 import com.hh.ai.model.controller.vo.ModelConfigVO;
 import com.hh.ai.model.dao.entity.ModelConfigDO;
 import com.hh.ai.model.dao.mapper.ModelConfigMapper;
@@ -89,6 +91,39 @@ class ModelConfigServiceImplTest {
                 .singleElement()
                 .extracting(ModelConfigVO::getEnabled)
                 .isEqualTo(true);
+    }
+
+    @Test
+    void createAndUpdatePersistSupportsVisionFlag() {
+        UserContext.set(LoginUser.builder().userId("user-1").username("alice").role("user").build());
+        ModelConfigMapper mapper = mock(ModelConfigMapper.class);
+        DynamicModelFactory modelFactory = mock(DynamicModelFactory.class);
+        when(mapper.selectOne(any())).thenReturn(null);
+        ModelConfigServiceImpl service = new ModelConfigServiceImpl(mapper, modelFactory);
+
+        ModelConfigCreateRequest create = new ModelConfigCreateRequest();
+        create.setName("Vision");
+        create.setProvider("openai");
+        create.setApiKey("key");
+        create.setEndpointUrl("https://api.openai.com");
+        create.setModelName("gpt-4o");
+        create.setSupportsVision(true);
+        service.create(create);
+
+        ArgumentCaptor<ModelConfigDO> created = ArgumentCaptor.forClass(ModelConfigDO.class);
+        verify(mapper).insert(created.capture());
+        assertThat(created.getValue().getSupportsVision()).isEqualTo(1);
+
+        ModelConfigDO existing = ModelConfigDO.builder()
+                .id("model-1").userId("user-1").name("Vision").supportsVision(1).deleted(0).build();
+        when(mapper.selectOne(any())).thenReturn(existing);
+        ModelConfigUpdateRequest update = new ModelConfigUpdateRequest();
+        update.setSupportsVision(false);
+        service.update("model-1", update);
+
+        ArgumentCaptor<ModelConfigDO> updated = ArgumentCaptor.forClass(ModelConfigDO.class);
+        verify(mapper).updateById(updated.capture());
+        assertThat(updated.getValue().getSupportsVision()).isZero();
     }
 
     @Test

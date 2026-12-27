@@ -32,11 +32,16 @@ import com.hh.ai.model.config.DynamicModelFactory;
 import com.hh.ai.model.dao.entity.ModelConfigDO;
 import com.hh.ai.model.dao.mapper.ModelConfigMapper;
 import com.hh.ai.model.service.ModelConfigService;
+import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
+import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import io.agentscope.core.skill.SkillFilter;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.JsonFileAgentStateStore;
+import io.agentscope.core.tool.Toolkit;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.filesystem.spec.SandboxFilesystemSpec;
+import io.agentscope.harness.agent.middleware.HarnessSkillMiddleware;
 import io.agentscope.harness.agent.middleware.SandboxLifecycleMiddleware;
 import io.agentscope.harness.agent.sandbox.SandboxContext;
 import io.agentscope.harness.agent.tools.McpServerConfig;
@@ -44,12 +49,15 @@ import io.agentscope.harness.agent.tools.ToolsConfig;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -186,6 +194,26 @@ class AgentBuilderTest {
     }
 
     @Test
+    void buildAppliesConfiguredMaxItersInsteadOfFrameworkDefaultTen() {
+        when(modelConfigMapper.selectOne(any())).thenReturn(ModelConfigDO.builder()
+                .id("model-1")
+                .userId("user-1")
+                .build());
+        AgentDO agent = AgentDO.builder()
+                .id("agent-1")
+                .userId("user-1")
+                .name("应用构建师")
+                .modelConfigId("model-1")
+                .build();
+
+        HarnessAgent defaultAgent = builder.build(agent, "room-1");
+        HarnessAgent configuredAgent = builder.build(agent, "room-1", new Toolkit(), false, 100);
+
+        assertThat(defaultAgent.getMaxIters()).isEqualTo(10);
+        assertThat(configuredAgent.getMaxIters()).isEqualTo(100);
+    }
+
+    @Test
     void buildAppliesLegacyMcpConfigAsHarnessToolsConfig() {
         when(modelConfigMapper.selectOne(any())).thenReturn(ModelConfigDO.builder()
                 .id("model-1")
@@ -274,6 +302,105 @@ class AgentBuilderTest {
     }
 
     @Test
+    void buildMergesRunScopedExtraSkillAndMcpIdsOnTopOfAgentBindings() throws Exception {
+        when(modelConfigMapper.selectOne(any())).thenReturn(ModelConfigDO.builder()
+                .id("model-1")
+                .userId("user-1")
+                .build());
+        when(agentMcpConfigMapper.selectMcpConfigIdsByAgentId("agent-1")).thenReturn(List.of("mcp-bound"));
+        when(agentSkillMapper.selectSkillIdsByAgentId("agent-1")).thenReturn(List.of("skill-bound"));
+        when(mcpConfigMapper.selectList(any())).thenReturn(List.of(
+                McpConfigDO.builder()
+                        .id("mcp-bound").userId("user-1").enabled(1).deleted(0)
+                        .configJson("{\"allow\":[\"read_file\"]}").build(),
+                McpConfigDO.builder()
+                        .id("mcp-extra").userId("user-1").enabled(1).deleted(0)
+                        .configJson("{\"allow\":[\"write_file\"]}").build()));
+        when(skillPackageMapper.selectList(any())).thenReturn(List.of(
+                SkillPackageDO.builder()
+                        .id("skill-bound").userId("user-1").name("research-helper").enabled(1).deleted(0)
+                        .mcpConfigJson("{\"allow\":[\"grep_files\"]}").build(),
+                SkillPackageDO.builder()
+                        .id("skill-extra").userId("user-1").name("trip-map-builder").enabled(1).deleted(0)
+                        .mcpConfigJson("{\"allow\":[\"edit_file\"]}").build()));
+        AgentDO agent = AgentDO.builder()
+                .id("agent-1")
+                .userId("user-1")
+                .name("Analyst")
+                .modelConfigId("model-1")
+                .build();
+
+        HarnessAgent harnessAgent = builder.build(agent, "room-1", new Toolkit(), false, 100,
+                List.of(" skill-extra ", "skill-bound", "skill-missing", "skill-extra"),
+                List.of("mcp-extra", "mcp-bound", "mcp-missing", "mcp-extra"));
+
+        // bound + run-scoped ids are merged, trimmed and deduplicated, then go through the same
+        // ownership / enabled / not-deleted filter query
+        ArgumentCaptor<Wrapper> mcpQuery = ArgumentCaptor.forClass(Wrapper.class);
+        verify(mcpConfigMapper).selectList(mcpQuery.capture());
+        assertThat(mcpQuery.getValue().getSqlSegment()).contains("id IN", "user_id =", "enabled =", "deleted =");
+        List<Object> mcpValues = flattened(wrapperValues(mcpQuery.getValue()));
+        assertThat(mcpValues).contains("mcp-bound", "mcp-extra", "mcp-missing", "user-1", 1, 0);
+        assertThat(mcpValues).as("duplicate ids are merged into one query id").containsOnlyOnce("mcp-extra");
+        assertThat(mcpValues).containsOnlyOnce("mcp-bound");
+        ArgumentCaptor<Wrapper> skillQuery = ArgumentCaptor.forClass(Wrapper.class);
+        verify(skillPackageMapper).selectList(skillQuery.capture());
+        assertThat(skillQuery.getValue().getSqlSegment()).contains("id IN", "user_id =", "enabled =", "deleted =");
+        List<Object> skillValues = flattened(wrapperValues(skillQuery.getValue()));
+        assertThat(skillValues).contains("skill-bound", "skill-extra", "skill-missing", "user-1", 1, 0);
+        assertThat(skillValues).containsOnlyOnce("skill-extra");
+        assertThat(skillValues).containsOnlyOnce("skill-bound");
+
+        // tools from the bound MCP + the extra MCP + both skills' own MCP configs are merged
+        assertThat(harnessAgent.getToolkit().getToolNames())
+                .containsExactlyInAnyOrder("read_file", "write_file", "grep_files", "edit_file");
+        // enableSkills covers both the agent-bound and the run-scoped skills
+        SkillFilter filter = skillFilterOf(harnessAgent);
+        assertThat(filter.isAllowed("research-helper")).isTrue();
+        assertThat(filter.isAllowed("trip-map-builder")).isTrue();
+        assertThat(filter.isAllowed("unmounted-skill")).isFalse();
+    }
+
+    @Test
+    void buildRegistersRunScopedExtrasForAnAgentWithoutOwnBindingsAndSkipsUnavailableOnes() throws Exception {
+        when(modelConfigMapper.selectOne(any())).thenReturn(ModelConfigDO.builder()
+                .id("model-1")
+                .userId("user-1")
+                .build());
+        // the system app builder agent has no own Skill / MCP binding
+        when(agentMcpConfigMapper.selectMcpConfigIdsByAgentId("agent-1")).thenReturn(List.of());
+        when(agentSkillMapper.selectSkillIdsByAgentId("agent-1")).thenReturn(List.of());
+        // only the still-available extra rows are returned by the enabled/deleted query; the
+        // removed/disabled ones are simply absent and must not break the build
+        when(mcpConfigMapper.selectList(any())).thenReturn(List.of(McpConfigDO.builder()
+                .id("mcp-extra").userId("user-1").enabled(1).deleted(0)
+                .configJson("{\"allow\":[\"write_file\"]}").build()));
+        when(skillPackageMapper.selectList(any())).thenReturn(List.of(SkillPackageDO.builder()
+                .id("skill-extra").userId("user-1").name("trip-map-builder").enabled(1).deleted(0).build()));
+        AgentDO agent = AgentDO.builder()
+                .id("agent-1")
+                .userId("user-1")
+                .name("应用构建师")
+                .modelConfigId("model-1")
+                .build();
+
+        HarnessAgent harnessAgent = builder.build(agent, "room-1", new Toolkit(), false, 100,
+                List.of("skill-extra", "skill-gone"), List.of("mcp-extra", "mcp-gone"));
+
+        assertThat(harnessAgent.getToolkit().getToolNames()).containsExactly("write_file");
+        SkillFilter filter = skillFilterOf(harnessAgent);
+        assertThat(filter.isAllowed("trip-map-builder")).isTrue();
+        assertThat(filter.isAllowed("anything-else")).isFalse();
+        // unavailable extras are part of the same filtered lookup and are dropped silently
+        ArgumentCaptor<Wrapper> skillQuery = ArgumentCaptor.forClass(Wrapper.class);
+        verify(skillPackageMapper).selectList(skillQuery.capture());
+        assertThat(flattened(wrapperValues(skillQuery.getValue()))).contains("skill-extra", "skill-gone");
+        ArgumentCaptor<Wrapper> mcpQuery = ArgumentCaptor.forClass(Wrapper.class);
+        verify(mcpConfigMapper).selectList(mcpQuery.capture());
+        assertThat(flattened(wrapperValues(mcpQuery.getValue()))).contains("mcp-extra", "mcp-gone");
+    }
+
+    @Test
     void parsesAndMergesAgentScope21ToolsConfigSchemaFromFrontendJson() throws Exception {
         Method parseToolsConfig = AgentBuilder.class.getDeclaredMethod("parseToolsConfig", String.class);
         parseToolsConfig.setAccessible(true);
@@ -341,6 +468,38 @@ class AgentBuilderTest {
         Field field = HarnessAgent.class.getDeclaredField(name);
         field.setAccessible(true);
         return type.cast(field.get(harnessAgent));
+    }
+
+    private static SkillFilter skillFilterOf(HarnessAgent harnessAgent) throws Exception {
+        HarnessSkillMiddleware middleware = harnessAgent.getDelegate().getMiddlewares().stream()
+                .filter(HarnessSkillMiddleware.class::isInstance)
+                .map(HarnessSkillMiddleware.class::cast)
+                .findFirst()
+                .orElseThrow();
+        Field filterField = HarnessSkillMiddleware.class.getDeclaredField("builderFilter");
+        filterField.setAccessible(true);
+        return (SkillFilter) filterField.get(middleware);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static List<Object> wrapperValues(Wrapper wrapper) {
+        wrapper.getSqlSegment();
+        if (wrapper instanceof AbstractWrapper<?, ?, ?> abstractWrapper) {
+            return new ArrayList<>(abstractWrapper.getParamNameValuePairs().values());
+        }
+        return List.of();
+    }
+
+    private static List<Object> flattened(List<Object> values) {
+        List<Object> all = new ArrayList<>();
+        for (Object value : values) {
+            if (value instanceof Collection<?> collection) {
+                all.addAll(collection);
+            } else {
+                all.add(value);
+            }
+        }
+        return all;
     }
 
     private static class CapturingSandboxConfiguration extends SandboxConfiguration {

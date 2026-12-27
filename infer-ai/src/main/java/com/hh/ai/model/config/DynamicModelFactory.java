@@ -33,7 +33,15 @@ public class DynamicModelFactory {
      * 统一使用 OpenAiChatModel，通过 baseUrl 实现多厂商兼容
      */
     public OpenAIChatModel createChatModel(ModelConfigDO config) {
+        return createChatModel(config, false);
+    }
 
+    /**
+     * Creates an OpenAI-compatible chat model. When {@code visionToolMedia} is true the
+     * formatter moves media out of tool messages into a follow-up user message, because the
+     * standard Chat Completions {@code tool} role only accepts text content.
+     */
+    public OpenAIChatModel createChatModel(ModelConfigDO config, boolean visionToolMedia) {
         log.info("Creating NEW ChatModel instance. Provider: {}, Model: {}, BaseUrl: {}", config.getProvider(),
                 config.getModelName(), config.getEndpointUrl());
         // 1. 验证参数
@@ -47,7 +55,7 @@ public class DynamicModelFactory {
                         .baseUrl(config.getEndpointUrl())
                         .modelName(config.getModelName())
                         .stream(true)
-                        .formatter(new OpenAIChatFormatter())
+                        .formatter(visionToolMedia ? new ToolImageChatFormatter() : new OpenAIChatFormatter())
                         .build();
         // 4. 返回统一的 OpenAiChatModel
         return model;

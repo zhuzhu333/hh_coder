@@ -48,4 +48,6 @@ public class ModelConfigUpdateRequest {
      * 模型名称
      */
     private String modelName;
+
+    private Boolean supportsVision;
 }

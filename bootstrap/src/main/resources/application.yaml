@@ -1,5 +1,8 @@
 server:
   port: 9090
+  # Bind to loopback by default: the platform frontend proxies via same-origin /api/hh on the
+  # host, while the app runtime sandbox must never reach the backend API directly.
+  address: ${SERVER_ADDRESS:127.0.0.1}
   servlet:
     context-path: /api/hh
 
@@ -33,6 +36,18 @@ spring:
       password: ${REDIS_PASSWORD:}
       database: ${REDIS_DATABASE:19}
 
+# Sa-Token: the platform protocol is localStorage token + `satoken` request header (and the
+# `satoken` query parameter for EventSource/SSE). Cookies are disabled on purpose: cookies are
+# host-scoped (not port-scoped), so a cookie set by the platform origin (:3000) would also be
+# visible/readable by the per-app preview origin on the same host (127.0.0.1:2000x), leaking the
+# platform session to generated applications. With is-read-cookie=false no Set-Cookie is written
+# and cookie tokens are never read. is-read-body=true keeps `?satoken=` parameter support.
+sa-token:
+  is-read-cookie: false
+  is-read-header: true
+  is-read-body: true
+  is-write-header: false
+
 hh:
   skill:
     base-dir: ${HH_SKILL_BASE_DIR:D:/orca/hh_coder/testskill}
@@ -41,6 +56,36 @@ hh:
   agent:
     idle-ttl: ${HH_AGENT_IDLE_TTL:PT30M}
     cleanup-interval: ${HH_AGENT_CLEANUP_INTERVAL:PT5M}
+  app:
+    template: ${HH_APP_TEMPLATE:vite-react-ts}
+    runtime-image: ${HH_APP_RUNTIME_IMAGE:hh-coder-app-runtime:local}
+    preview-port-min: ${HH_APP_PREVIEW_PORT_MIN:20000}
+    preview-port-max: ${HH_APP_PREVIEW_PORT_MAX:20999}
+    preview-host: ${HH_APP_PREVIEW_HOST:}
+    preview-url-template: ${HH_APP_PREVIEW_URL_TEMPLATE:}
+    preview-hmr-mode: ${HH_APP_PREVIEW_HMR_MODE:auto}
+    preview-gateway-token: ${HH_APP_PREVIEW_GATEWAY_TOKEN:}
+    egress-mode: ${HH_APP_EGRESS_MODE:public}
+    container-idle-ttl: ${HH_APP_CONTAINER_IDLE_TTL:PT30M}
+    container-start-timeout: ${HH_APP_CONTAINER_START_TIMEOUT:PT60S}
+    npm-install-timeout: ${HH_APP_NPM_INSTALL_TIMEOUT:PT300S}
+    memory-mb: ${HH_APP_MEMORY_MB:2048}
+    cpu-count: ${HH_APP_CPU_COUNT:2}
+    pids-limit: ${HH_APP_PIDS_LIMIT:1024}
+    run-timeout: ${HH_APP_RUN_TIMEOUT:PT30M}
+    max-repair-rounds: ${HH_APP_MAX_REPAIR_ROUNDS:3}
+    max-tool-calls: ${HH_APP_MAX_TOOL_CALLS:300}
+    max-agent-iters: ${HH_APP_MAX_AGENT_ITERS:300}
+    tool-timeout: ${HH_APP_TOOL_TIMEOUT:PT120S}
+    build-timeout: ${HH_APP_BUILD_TIMEOUT:PT180S}
+    version-keep-count: ${HH_APP_VERSION_KEEP_COUNT:50}
+    npm-registry: ${HH_APP_NPM_REGISTRY:}
+    max-concurrent-runs: ${HH_APP_MAX_CONCURRENT_RUNS:2}
+    snapshot-dir: ${HH_APP_SNAPSHOT_DIR:}
+    docker-command: ${HH_APP_DOCKER_COMMAND:docker}
+    cleanup-interval: ${HH_APP_CLEANUP_INTERVAL:PT1M}
+    template-preview-idle-ttl: ${HH_APP_TEMPLATE_PREVIEW_IDLE_TTL:PT30M}
+    template-preview-max-count: ${HH_APP_TEMPLATE_PREVIEW_MAX_COUNT:4}
 # =========================================================================
 # 自定义 Sandbox 配置（自己写的 @ConfigurationProperties 读取）
 # =========================================================================
@@ -70,4 +115,3 @@ agentscope:
     start-timeout-seconds: ${SANDBOX_START_TIMEOUT:120}
   redis:
     enabled: ${AGENTSCOPE_REDIS_ENABLED:true}
-

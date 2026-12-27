@@ -38,6 +38,9 @@ public class ModelConfigVO {
     private String endpointUrl;
     private String modelName;
     private Boolean enabled;
+
+    private Boolean supportsVision;
+
     private Date createTime;
     private Date updateTime;
 }

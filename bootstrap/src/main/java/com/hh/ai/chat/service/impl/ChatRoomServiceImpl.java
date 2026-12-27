@@ -35,6 +35,7 @@ import com.hh.ai.chat.dao.mapper.ChatMessageMapper;
 import com.hh.ai.chat.dao.mapper.ChatRoomMapper;
 import com.hh.ai.chat.service.ChatRoomService;
 import com.hh.ai.chat.service.RoomSseHub;
+import com.hh.ai.app.enums.AppConstants;
 import com.hh.ai.config.WorkspaceProperties;
 import com.hh.ai.engine.AgentEngine;
 import com.hh.ai.framework.context.UserContext;
@@ -76,6 +77,7 @@ public class ChatRoomServiceImpl implements ChatRoomService {
         String userId = currentUserId();
         return chatRoomMapper.selectList(Wrappers.lambdaQuery(ChatRoomDO.class)
                         .eq(ChatRoomDO::getOwnerId, userId)
+                        .eq(ChatRoomDO::getRoomType, AppConstants.ROOM_TYPE_CHAT)
                         .eq(ChatRoomDO::getDeleted, 0)
                         .orderByDesc(ChatRoomDO::getUpdateTime))
                 .stream()
@@ -95,6 +97,7 @@ public class ChatRoomServiceImpl implements ChatRoomService {
                 .ownerId(currentUserId())
                 .title(title)
                 .agentIds(writeAgentIds(agentIds))
+                .roomType(AppConstants.ROOM_TYPE_CHAT)
                 .deleted(0)
                 .build();
         chatRoomMapper.insert(record);
@@ -230,6 +233,9 @@ public class ChatRoomServiceImpl implements ChatRoomService {
         if (room == null) {
             throw new ClientException("Chat room does not exist");
         }
+        if (room.getRoomType() != null && !AppConstants.ROOM_TYPE_CHAT.equals(room.getRoomType())) {
+            throw new ClientException("应用房间不支持聊天室接口，请使用应用工坊接口");
+        }
         return room;
     }
 
@@ -260,6 +266,7 @@ public class ChatRoomServiceImpl implements ChatRoomService {
                 .senderAvatar(senderAvatar)
                 .content(record.getContent())
                 .toolEvents(record.getToolEvents())
+                .runId(record.getRunId())
                 .createTime(record.getCreateTime())
                 .build();
     }

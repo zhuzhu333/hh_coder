@@ -48,6 +48,9 @@ public class ModelConfigDO {
 
     private Integer enabled;
 
+    /** 是否支持图片输入（1=支持，0=不支持）。默认不支持，避免向纯文本模型发送图片。 */
+    private Integer supportsVision;
+
     @TableField(fill = FieldFill.INSERT)
     private Date createTime;
 

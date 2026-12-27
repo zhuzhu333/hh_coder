@@ -1,0 +1,21 @@
+{
+  "name": "hh-coder-e2e",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "HH Coder M1 App Studio 端到端测试（Playwright + 脚本化模型 + 真实后端/运行时/浏览器）",
+  "scripts": {
+    "test": "playwright test",
+    "test:security": "playwright test tests/06-security.spec.ts",
+    "test:fixtures": "node --test fixtures/2048/game.test.ts fixtures/todo/todo.test.ts",
+    "mock": "node mock-model/server.mjs",
+    "mock:selftest": "node mock-model/selftest.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "report": "playwright show-report .artifacts/playwright-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1",
+    "@types/node": "^24.13.2",
+    "typescript": "~6.0.2"
+  }
+}

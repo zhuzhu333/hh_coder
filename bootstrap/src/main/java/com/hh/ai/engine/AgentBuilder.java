@@ -37,6 +37,7 @@ import com.hh.ai.model.dao.mapper.ModelConfigMapper;
 import com.hh.ai.model.service.ModelConfigService;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.state.AgentStateStore;
+import io.agentscope.core.tool.Toolkit;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.filesystem.spec.SandboxFilesystemSpec;
 import io.agentscope.harness.agent.middleware.HarnessSkillMiddleware;
@@ -90,9 +91,53 @@ public class AgentBuilder {
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
 
     public HarnessAgent build(AgentDO agent, String roomId) {
+        return build(agent, roomId, null);
+    }
+
+    /**
+     * Builds an agent for the given room. {@code extraToolkit} lets the App Studio attach
+     * run-scoped platform tools (verify/console/screenshot/preview) on top of the default
+     * harness filesystem/shell tools; chat rooms keep using the two-argument overload.
+     */
+    public HarnessAgent build(AgentDO agent, String roomId, Toolkit extraToolkit) {
+        return build(agent, roomId, extraToolkit, false);
+    }
+
+    /**
+     * Builds an agent with optional vision-style tool media handling: when the default model
+     * supports image input, tool-result images are moved into a follow-up user message so
+     * standard OpenAI-compatible endpoints accept them.
+     */
+    public HarnessAgent build(AgentDO agent, String roomId, Toolkit extraToolkit, boolean visionToolMedia) {
+        return build(agent, roomId, extraToolkit, visionToolMedia, 0);
+    }
+
+    /**
+     * Builds an agent with an optional reasoning-iteration cap. {@code maxIters <= 0} keeps
+     * the framework default (10), which makes long app-building runs stop with a progress
+     * summary after 10 model turns.
+     */
+    public HarnessAgent build(AgentDO agent, String roomId, Toolkit extraToolkit, boolean visionToolMedia,
+                              int maxIters) {
+        return build(agent, roomId, extraToolkit, visionToolMedia, maxIters, null, null);
+    }
+
+    /**
+     * Builds an agent with run-scoped extra Skill / MCP mounts on top of the agent's own binding.
+     *
+     * <p>{@code extraSkillIds} / {@code extraMcpConfigIds} are merged with the ids bound to the
+     * agent row (deduplicated, agent binding first) and go through the same ownership /
+     * {@code enabled=1} / {@code deleted=0} filter, so a Skill or MCP disabled or removed between
+     * submission and execution is simply skipped instead of breaking the run. The agent row's
+     * own bindings are never modified, which keeps concurrent apps/runs isolated. A Skill's own
+     * MCP config still participates in the merged {@link ToolsConfig}, and extra Skills are
+     * enabled through {@code enableSkills} exactly like bound ones.
+     */
+    public HarnessAgent build(AgentDO agent, String roomId, Toolkit extraToolkit, boolean visionToolMedia,
+                              int maxIters, List<String> extraSkillIds, List<String> extraMcpConfigIds) {
         ModelConfigDO modelConfig = loadModelConfig(agent);
-        List<McpConfigDO> boundMcpConfigs = loadBoundMcpConfigs(agent);
-        List<SkillPackageDO> boundSkillPackages = loadBoundSkillPackages(agent);
+        List<McpConfigDO> boundMcpConfigs = loadBoundMcpConfigs(agent, extraMcpConfigIds);
+        List<SkillPackageDO> boundSkillPackages = loadBoundSkillPackages(agent, extraSkillIds);
         ToolsConfig toolsConfig = loadToolsConfig(agent, boundMcpConfigs, boundSkillPackages);
         Path workspacePath = workspaceProperties.roomPath(agent.getUserId(), roomId);
         Path outputPath = workspacePath.resolve("output");
@@ -113,7 +158,9 @@ public class AgentBuilder {
                 .name(agent.getName())
                 .description(agent.getDescription())
                 .sysPrompt(mergePrompt(EXECUTION_CONSTRAINT_PROMPT, agent.getSysPrompt()))
-                .model(dynamicModelFactory.createChatModel(modelConfig))
+                .model(visionToolMedia
+                        ? dynamicModelFactory.createChatModel(modelConfig, true)
+                        : dynamicModelFactory.createChatModel(modelConfig))
                 .stateStore(agentStateStore)
                 // AgentScope 2.1 enables native Thread journal persistence by default. That journal
                 // is stored through the workspace filesystem, which here is the sandbox-backed
@@ -128,6 +175,12 @@ public class AgentBuilder {
                 // itself is injected through the custom filesystem escape hatch.
                 .abstractFilesystem(filesystem)
                 .projectGlobalSkillsDir(skillCenterProperties.basePath());
+        if (extraToolkit != null) {
+            harnessBuilder.toolkit(extraToolkit);
+        }
+        if (maxIters > 0) {
+            harnessBuilder.maxIters(maxIters);
+        }
         installSandboxMiddleware(harnessBuilder, sandboxRuntime.middleware());
         if (toolsConfig != null) {
             harnessBuilder.toolsConfig(toolsConfig);
@@ -228,8 +281,9 @@ public class AgentBuilder {
         return modelConfig;
     }
 
-    private List<McpConfigDO> loadBoundMcpConfigs(AgentDO agent) {
-        List<String> ids = normalizedIds(agentMcpConfigMapper.selectMcpConfigIdsByAgentId(agent.getId()));
+    private List<McpConfigDO> loadBoundMcpConfigs(AgentDO agent, List<String> extraMcpConfigIds) {
+        List<String> ids = mergeIds(agentMcpConfigMapper.selectMcpConfigIdsByAgentId(agent.getId()),
+                extraMcpConfigIds);
         if (ids.isEmpty()) {
             return List.of();
         }
@@ -241,8 +295,8 @@ public class AgentBuilder {
         return orderByIds(records, ids, McpConfigDO::getId);
     }
 
-    private List<SkillPackageDO> loadBoundSkillPackages(AgentDO agent) {
-        List<String> ids = normalizedIds(agentSkillMapper.selectSkillIdsByAgentId(agent.getId()));
+    private List<SkillPackageDO> loadBoundSkillPackages(AgentDO agent, List<String> extraSkillIds) {
+        List<String> ids = mergeIds(agentSkillMapper.selectSkillIdsByAgentId(agent.getId()), extraSkillIds);
         if (ids.isEmpty()) {
             return List.of();
         }
@@ -252,6 +306,13 @@ public class AgentBuilder {
                 .eq(SkillPackageDO::getEnabled, 1)
                 .eq(SkillPackageDO::getDeleted, 0)));
         return orderByIds(records, ids, SkillPackageDO::getId);
+    }
+
+    private List<String> mergeIds(List<String> boundIds, List<String> extraIds) {
+        LinkedHashSet<String> merged = new LinkedHashSet<>();
+        merged.addAll(normalizedIds(boundIds));
+        merged.addAll(normalizedIds(extraIds));
+        return new ArrayList<>(merged);
     }
 
     private ToolsConfig loadToolsConfig(

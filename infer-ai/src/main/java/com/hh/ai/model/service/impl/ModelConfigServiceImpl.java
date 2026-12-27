@@ -74,6 +74,7 @@ public class ModelConfigServiceImpl implements ModelConfigService {
                 .apiKey(trimToNull(request.getApiKey()))
                 .endpointUrl(trimToNull(request.getEndpointUrl()))
                 .modelName(trimToNull(request.getModelName()))
+                .supportsVision(Boolean.TRUE.equals(request.getSupportsVision()) ? 1 : 0)
                 .deleted(0)
                 .build();
         modelConfigMapper.insert(record);
@@ -106,6 +107,9 @@ public class ModelConfigServiceImpl implements ModelConfigService {
         }
         if (request.getModelName() != null) {
             record.setModelName(trimToNull(request.getModelName()));
+        }
+        if (request.getSupportsVision() != null) {
+            record.setSupportsVision(request.getSupportsVision() ? 1 : 0);
         }
 
         modelConfigMapper.updateById(record);
@@ -231,6 +235,7 @@ public class ModelConfigServiceImpl implements ModelConfigService {
                 .endpointUrl(record.getEndpointUrl())
                 .modelName(record.getModelName())
                 .enabled(Integer.valueOf(1).equals(record.getEnabled()))
+                .supportsVision(Integer.valueOf(1).equals(record.getSupportsVision()))
                 .createTime(record.getCreateTime())
                 .updateTime(record.getUpdateTime())
                 .build();
