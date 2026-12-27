@@ -219,8 +219,16 @@ function TimelineStepRow({ step }: { step: TimelineStep }) {
     default:
       title = step.type;
   }
+  const itemTitle = detail ? `${title}\n${detail}` : title;
   return (
-    <div className={`timeline-item timeline-${tone}`} data-testid="timeline-item" data-event-type={step.type} data-seq={step.seq}>
+    <div
+      className={`timeline-item timeline-${tone}`}
+      data-testid="timeline-item"
+      data-event-type={step.type}
+      data-seq={step.seq}
+      tabIndex={detail ? 0 : undefined}
+      title={itemTitle}
+    >
       <span className="timeline-icon" aria-hidden="true">
         <StepIcon step={step} />
       </span>
@@ -229,7 +237,11 @@ function TimelineStepRow({ step }: { step: TimelineStep }) {
           <span className="timeline-title">{title}</span>
           {time ? <span className="timeline-time">{time}</span> : null}
         </div>
-        {detail ? <p className="timeline-detail">{detail}</p> : null}
+        {detail ? (
+          <p className="timeline-detail" data-testid="timeline-detail">
+            {detail}
+          </p>
+        ) : null}
       </div>
     </div>
   );
@@ -368,7 +380,9 @@ export function RunsPanel({
                   ) : null}
                   <span className="run-history-time">{formatDateTime(run.createTime)}</span>
                 </span>
-                <span className="run-history-prompt">{summarizePrompt(promptText, 60)}</span>
+                <span className="run-history-prompt" title={promptText}>
+                  {summarizePrompt(promptText, 60)}
+                </span>
               </button>
             );
           })}

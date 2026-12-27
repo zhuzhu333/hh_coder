@@ -16,12 +16,12 @@ export function AppHeader() {
           <span className="brand-divider" aria-hidden="true">
             /
           </span>
-          <span className="brand-sub">应用工坊 · Starter</span>
+          <span className="brand-sub">应用工坊 · 灵感起步</span>
         </span>
       </div>
       <span className="status-pill">
         <span className="status-dot" aria-hidden="true" />
-        Starter 已就绪
+        灵感工作台已就绪
       </span>
     </header>
   )

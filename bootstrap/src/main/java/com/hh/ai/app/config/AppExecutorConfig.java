@@ -59,4 +59,18 @@ public class AppExecutorConfig {
             return thread;
         });
     }
+
+    @Bean("templatePreviewExecutor")
+    public ThreadPoolTaskExecutor templatePreviewExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        int size = properties.getTemplatePreviewMaxCount() > 0
+                ? Math.min(Math.max(2, properties.getTemplatePreviewMaxCount()), 8) : 4;
+        executor.setCorePoolSize(size);
+        executor.setMaxPoolSize(size);
+        executor.setQueueCapacity(100);
+        executor.setThreadNamePrefix("tpl-preview-");
+        executor.setWaitForTasksToCompleteOnShutdown(false);
+        executor.initialize();
+        return executor;
+    }
 }

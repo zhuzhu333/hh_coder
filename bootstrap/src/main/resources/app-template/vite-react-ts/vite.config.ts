@@ -12,6 +12,9 @@ declare const process: { env: Record<string, string | undefined> }
 const hmrPortRaw = process.env.VITE_HMR_PORT
 const hmrClientPort =
   hmrPortRaw && /^\d+$/.test(hmrPortRaw) ? Number(hmrPortRaw) : undefined
+// The platform injects HH_PREVIEW_HMR=off in public preview mode (the app is
+// served through a gateway subdomain rather than a direct loopback port).
+const hmrDisabled = (process.env.HH_PREVIEW_HMR ?? '').trim().toLowerCase() === 'off'
 
 export default defineConfig({
   plugins: [react()],
@@ -22,7 +25,7 @@ export default defineConfig({
     // The runtime is reached through 127.0.0.1:<mapped port> and, on remote/LAN
     // setups, arbitrary host names; allow Vite's dev server to answer them.
     allowedHosts: true,
-    hmr: hmrClientPort ? { clientPort: hmrClientPort } : undefined,
+    hmr: hmrDisabled ? false : hmrClientPort ? { clientPort: hmrClientPort } : undefined,
     // Docker Desktop bind mounts (Windows/macOS) and cross-container writes do not
     // always deliver inotify events; polling keeps HMR reliable in the sandbox.
     watch: {

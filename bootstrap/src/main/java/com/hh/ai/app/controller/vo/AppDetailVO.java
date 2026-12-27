@@ -35,11 +35,20 @@ public class AppDetailVO {
 
     private String template;
 
+    /** Display name of the template; for custom app templates. */
+    private String templateName;
+
     private String activeVersionId;
 
     private Integer activeVersionNo;
 
+    /** Current build conversation id; null pointer falls back to the app id. */
+    private String currentConversationId;
+
     private boolean defaultModelReady;
+
+    /** True when the user's enabled default model accepts image input ({@code supports_vision=1}). */
+    private boolean defaultModelSupportsVision;
 
     private AppRunVO currentRun;
 

@@ -57,6 +57,56 @@ describe('mergeAppMessages', () => {
     const server = [message({ id: 'a' })];
     expect(mergeAppMessages(server, null)).toBe(server);
   });
+
+  it('carries attachments and capabilities from the optimistic message into the merged user message', () => {
+    const attachments = [{ id: 'att-1', fileName: '参考图.png', mimeType: 'image/png', sizeBytes: 1024 }];
+    const capabilities = {
+      skills: [{ id: 'sk-1', name: 'trip-map-builder' }],
+      mcpConfigs: [{ id: 'mcp-1', name: '行情' }],
+    };
+    const optimistic = {
+      runId: 'run-9',
+      prompt: '带图与能力',
+      createdAt: '2026-12-26T01:00:00Z',
+      attachments,
+      capabilities,
+    };
+    const merged = mergeAppMessages([], optimistic);
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({
+      senderType: 'USER',
+      content: '带图与能力',
+      runId: 'run-9',
+      id: 'optimistic-run-9',
+      attachments,
+      capabilities,
+    });
+
+    // Dedupe by runId still hides the optimistic bubble once persisted.
+    const persisted = message({
+      id: 'real',
+      senderType: 'USER',
+      content: '带图与能力',
+      runId: 'run-9',
+      attachments,
+      capabilities,
+    });
+    const afterPersist = mergeAppMessages([persisted], optimistic);
+    expect(afterPersist).toHaveLength(1);
+    expect(afterPersist[0].id).toBe('real');
+    expect(afterPersist[0].attachments).toEqual(attachments);
+    expect(afterPersist[0].capabilities).toEqual(capabilities);
+  });
+
+  it('defaults attachments and capabilities to null when the optimistic message has none', () => {
+    const merged = mergeAppMessages([], {
+      runId: 'run-plain',
+      prompt: '普通需求',
+      createdAt: '2026-12-26T01:00:00Z',
+    });
+    expect(merged[0].attachments).toBeNull();
+    expect(merged[0].capabilities).toBeNull();
+  });
 });
 
 describe('agent message helpers', () => {

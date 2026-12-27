@@ -113,6 +113,27 @@ public class AppVersionService {
         return resolved;
     }
 
+    /**
+     * Deletes all version snapshots owned by an application (its {@code v{n}.tar.gz} directory).
+     * Saved application templates live in a separate {@code _templates} directory and are
+     * intentionally never touched here.
+     */
+    public void deleteAppSnapshots(String userId, String appId) {
+        String safeUser = safeSegment(userId);
+        String safeApp = safeSegment(appId);
+        if ("_templates".equals(safeUser)) {
+            log.warn("Skip app snapshot cleanup for reserved template directory. userId={}", userId);
+            return;
+        }
+        Path root = snapshotRoot();
+        Path appDir = root.resolve(safeUser).resolve(safeApp).normalize();
+        if (!appDir.startsWith(root) || appDir.equals(root)) {
+            log.warn("Skip snapshot cleanup outside snapshot root. appId={}", appId);
+            return;
+        }
+        deleteDirectoryIfExists(appDir);
+    }
+
     // ------------------------------------------------------------------
     // Create versions
     // ------------------------------------------------------------------
@@ -308,6 +329,10 @@ public class AppVersionService {
             }
             deleteDirectoryIfExists(staging);
             snapshotSupport.restoreSnapshot(snapshot, version.getTreeHash(), staging);
+            // The preview container bind-mounts appRoot. On Windows the running container keeps
+            // the host directory in use, so the rename below fails with AccessDeniedException.
+            // Stop it first; ensurePreview restarts it on the restored files.
+            previewService.stopForAppRootReplace(room.getId());
             boolean hadOld = Files.exists(appRoot);
             if (hadOld) {
                 moveDirectory(appRoot, old);
@@ -383,9 +408,15 @@ public class AppVersionService {
             throw new ServiceException("版本切换失败，已恢复原版本：" + AppSanitizer.oneLine(failure, 180),
                     ex, AppErrorCode.APP_VERSION_SWITCH_FAILED);
         }
+        Date now = new Date();
         room.setActiveVersionId(target.getId());
-        room.setUpdateTime(new Date());
-        chatRoomMapper.updateById(room);
+        room.setUpdateTime(now);
+        // Single-column update: a full-row write would overwrite concurrent changes to other
+        // columns such as title or current_conversation_id with the stale in-memory room.
+        chatRoomMapper.update(null, Wrappers.<ChatRoomDO>lambdaUpdate()
+                .eq(ChatRoomDO::getId, room.getId())
+                .set(ChatRoomDO::getActiveVersionId, target.getId())
+                .set(ChatRoomDO::getUpdateTime, now));
         log.info("Active app version switched. appId={}, fromVersionNo={}, toVersionNo={}",
                 room.getId(), previous == null ? null : previous.getVersionNo(), target.getVersionNo());
         return target;
@@ -423,7 +454,15 @@ public class AppVersionService {
                 Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
             }
         } catch (IOException ex) {
-            throw new ServiceException("移动应用目录失败：" + AppSanitizer.oneLine(ex.getMessage(), 120),
+            // Sanitizing the raw message replaces both absolute paths with "[workspace]", so
+            // report the directory names and the exception type/reason instead.
+            String detail = ex.getClass().getSimpleName();
+            if (ex instanceof java.nio.file.FileSystemException fileSystemException
+                    && StringUtils.hasText(fileSystemException.getReason())) {
+                detail = AppSanitizer.oneLine(fileSystemException.getReason(), 120);
+            }
+            throw new ServiceException("移动应用目录失败（" + source.getFileName() + " -> "
+                    + target.getFileName() + "，" + detail + "）",
                     ex, AppErrorCode.APP_SNAPSHOT_FAILED);
         }
     }

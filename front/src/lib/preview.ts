@@ -1,6 +1,15 @@
 import type { PreviewVO } from '@/api/app';
 
-export type PreviewLike = Pick<PreviewVO, 'url' | 'port'> & { status?: string };
+/**
+ * Minimal shape accepted by `resolvePreviewUrl`: both the app `PreviewVO`
+ * (`url: string`) and the template `AppTemplatePreviewVO` (`url: string | null`)
+ * are assignable. `resolvePreviewUrl` already treats a falsy URL as "no URL".
+ */
+export type PreviewLike = {
+  url: string | null;
+  port: number | null;
+  status?: string;
+};
 
 function isLoopbackHost(hostname: string): boolean {
   const host = hostname.toLowerCase();

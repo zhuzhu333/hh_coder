@@ -35,6 +35,7 @@ const EMPTY_FORM: FormData = {
   apiKey: '',
   endpointUrl: 'https://api.openai.com',
   modelName: '',
+  supportsVision: false,
 };
 
 export default function ModelsPage() {
@@ -86,6 +87,7 @@ export default function ModelsPage() {
       apiKey: '',
       endpointUrl: model.endpointUrl,
       modelName: model.modelName,
+      supportsVision: model.supportsVision ?? false,
     });
     setFormError(null);
     setModalOpen(true);
@@ -113,6 +115,7 @@ export default function ModelsPage() {
           provider: form.provider,
           endpointUrl: form.endpointUrl.trim(),
           modelName: form.modelName.trim(),
+          supportsVision: form.supportsVision,
         };
         if (form.apiKey.trim()) {
           payload.apiKey = form.apiKey.trim();
@@ -124,6 +127,7 @@ export default function ModelsPage() {
           name: form.name.trim(),
           endpointUrl: form.endpointUrl.trim(),
           modelName: form.modelName.trim(),
+          supportsVision: form.supportsVision,
           apiKey: form.apiKey.trim(),
         });
       }
@@ -212,6 +216,7 @@ export default function ModelsPage() {
           <span className="banner-text">
             当前默认模型：<strong>{enabledModel.name}</strong>
             {enabledModel.modelName ? `（${enabledModel.modelName}）` : ''}，应用工坊可直接创建应用。
+            {enabledModel.supportsVision ? '' : '当前未开启图片输入，应用构建师只能拿到截图路径、无法看图验收样式。'}
           </span>
         </div>
       ) : (
@@ -266,6 +271,7 @@ export default function ModelsPage() {
                 <div className="mgmt-card-title-wrap">
                   <h2 className="mgmt-title">{model.name}</h2>
                   <p className="mgmt-desc">{model.modelName || '未填写模型名称'}</p>
+                  {model.supportsVision ? <span className="badge badge-success">支持图片</span> : null}
                 </div>
                 <span className={model.enabled ? 'badge badge-success' : 'badge badge-idle'}>
                   {model.enabled ? '启用中' : model.provider}
@@ -329,6 +335,17 @@ export default function ModelsPage() {
           />
           <Input label="Endpoint URL" value={form.endpointUrl} onChange={(event) => setForm({ ...form, endpointUrl: event.target.value })} placeholder="https://api.openai.com" />
           <Input label="模型名称" value={form.modelName} onChange={(event) => setForm({ ...form, modelName: event.target.value })} placeholder="例如：gpt-4o-mini" />
+          <label className="field">
+            <span className="field-label">图片输入</span>
+            <select
+              value={form.supportsVision ? 'yes' : 'no'}
+              onChange={(event) => setForm({ ...form, supportsVision: event.target.value === 'yes' })}
+              className="select"
+            >
+              <option value="no">不支持（纯文本模型）</option>
+              <option value="yes">支持（多模态，应用构建师可查看截图）</option>
+            </select>
+          </label>
           <div className="actions-row">
             <Button variant="secondary" onClick={() => setModalOpen(false)}>
               取消

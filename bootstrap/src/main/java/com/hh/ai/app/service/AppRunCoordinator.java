@@ -23,6 +23,8 @@ import com.hh.ai.agent.dao.entity.AgentDO;
 import com.hh.ai.app.concurrent.AppLockRegistry;
 import com.hh.ai.app.config.AppProperties;
 import com.hh.ai.app.controller.request.SubmitRunRequest;
+import com.hh.ai.app.controller.vo.AppAttachmentVO;
+import com.hh.ai.app.controller.vo.AppCapabilitySnapshot;
 import com.hh.ai.app.controller.vo.AppRunEventVO;
 import com.hh.ai.app.controller.vo.AppRunVO;
 import com.hh.ai.app.controller.vo.CancelRunVO;
@@ -35,8 +37,10 @@ import com.hh.ai.app.enums.AppConstants;
 import com.hh.ai.app.enums.AppErrorCode;
 import com.hh.ai.app.enums.AppEventType;
 import com.hh.ai.app.enums.AppRunStatus;
+import com.hh.ai.app.model.AttachmentPayload;
 import com.hh.ai.app.model.BuildResult;
 import com.hh.ai.app.model.VerifyResult;
+import com.hh.ai.app.support.AppUserMessageBuilder;
 import com.hh.ai.app.tools.AppTools;
 import com.hh.ai.app.util.AppSanitizer;
 import com.hh.ai.chat.controller.vo.GraphNodeResponse;
@@ -59,6 +63,8 @@ import io.agentscope.core.event.ToolResultEndEvent;
 import io.agentscope.core.event.ToolResultTextDeltaEvent;
 import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.message.UserMessage;
+import io.agentscope.core.permission.PermissionContextState;
+import io.agentscope.core.permission.PermissionMode;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.harness.agent.HarnessAgent;
 import lombok.extern.slf4j.Slf4j;
@@ -118,6 +124,9 @@ public class AppRunCoordinator {
     private final AppProperties properties;
     private final ThreadPoolTaskExecutor runExecutor;
     private final TransactionTemplate transactionTemplate;
+    private final AppConversationService conversationService;
+    private final AppCapabilityService capabilityService;
+    private final AppAttachmentService attachmentService;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Map<String, ActiveExecution> executions = new ConcurrentHashMap<>();
 
@@ -135,7 +144,10 @@ public class AppRunCoordinator {
                              AppLockRegistry lockRegistry,
                              AppProperties properties,
                              @Qualifier("appRunExecutor") ThreadPoolTaskExecutor runExecutor,
-                             TransactionTemplate transactionTemplate) {
+                             TransactionTemplate transactionTemplate,
+                             AppConversationService conversationService,
+                             AppCapabilityService capabilityService,
+                             AppAttachmentService attachmentService) {
         this.runMapper = runMapper;
         this.versionMapper = versionMapper;
         this.roomMapper = roomMapper;
@@ -151,6 +163,9 @@ public class AppRunCoordinator {
         this.properties = properties;
         this.runExecutor = runExecutor;
         this.transactionTemplate = transactionTemplate;
+        this.conversationService = conversationService;
+        this.capabilityService = capabilityService;
+        this.attachmentService = attachmentService;
     }
 
     // ------------------------------------------------------------------
@@ -161,13 +176,13 @@ public class AppRunCoordinator {
         if (request == null || !StringUtils.hasText(request.getPrompt())) {
             throw new ClientException("请输入需求内容", AppErrorCode.APP_INVALID_REQUEST);
         }
+        // Cheap pre-lock validation first: ownership (A020004), prompt clamp and default model.
         ChatRoomDO room = requireOwnedApp(appId);
-        String userId = room.getOwnerId();
         String prompt = request.getPrompt().trim();
         if (prompt.length() > MAX_PROMPT_CHARS) {
             prompt = prompt.substring(0, MAX_PROMPT_CHARS);
         }
-        ModelConfigDO defaultModel = modelConfigService.getDefaultForUser(userId);
+        ModelConfigDO defaultModel = modelConfigService.getDefaultForUser(room.getOwnerId());
         if (defaultModel == null) {
             throw new ClientException(AppErrorCode.APP_DEFAULT_MODEL_MISSING);
         }
@@ -176,80 +191,13 @@ public class AppRunCoordinator {
         if (clientRequestId != null && clientRequestId.length() > 64) {
             throw new ClientException("clientRequestId 长度不能超过 64", AppErrorCode.APP_INVALID_REQUEST);
         }
-        if (clientRequestId != null) {
-            AppRunDO existing = runMapper.selectByClientRequestId(room.getId(), clientRequestId);
-            if (existing != null) {
-                return SubmitRunVO.builder()
-                        .runId(existing.getId())
-                        .status(existing.getStatus())
-                        .created(false)
-                        .build();
-            }
-        }
-        AppRunDO active = runMapper.selectActiveByRoom(room.getId());
-        if (active != null) {
-            throw new ClientException(AppErrorCode.APP_RUN_BUSY);
-        }
-        if (lockRegistry.isLocked(room.getId())) {
-            throw new ClientException(AppErrorCode.APP_SWITCH_BUSY);
-        }
-        String baseVersionId = room.getActiveVersionId();
-        if (StringUtils.hasText(request.getBaseVersionId())) {
-            AppVersionDO requestedBase = versionService.findVersion(room, request.getBaseVersionId());
-            if (requestedBase == null) {
-                throw new ClientException("指定的基线版本不存在", AppErrorCode.APP_VERSION_NOT_FOUND);
-            }
-            baseVersionId = requestedBase.getId();
-        }
-        if (!StringUtils.hasText(baseVersionId)) {
-            throw new ClientException("应用缺少可用版本，请重新创建应用", AppErrorCode.APP_INVALID_REQUEST);
-        }
-        AgentDO builder = builderAgentService.ensureBuilderAgent(userId);
         String runId = IdWorker.getIdStr();
-        String baseId = baseVersionId;
-        String promptValue = prompt;
-        Date now = new Date();
-        try {
-            transactionTemplate.executeWithoutResult(status -> {
-                AppRunDO run = AppRunDO.builder()
-                        .id(runId)
-                        .roomId(room.getId())
-                        .userId(userId)
-                        .agentId(builder.getId())
-                        .prompt(promptValue)
-                        .clientRequestId(clientRequestId)
-                        .status(AppRunStatus.QUEUED.name())
-                        .phase("QUEUED")
-                        .baseVersionId(baseId)
-                        .modelConfigId(defaultModel.getId())
-                        .modelName(defaultModel.getModelName())
-                        .createTime(now)
-                        .updatedTime(now)
-                        .build();
-                runMapper.insert(run);
-                ChatMessageDO message = ChatMessageDO.builder()
-                        .roomId(room.getId())
-                        .senderType(AppConstants.SENDER_USER)
-                        .senderId(userId)
-                        .content(promptValue)
-                        .runId(runId)
-                        .createTime(now)
-                        .build();
-                messageMapper.insert(message);
-            });
-        } catch (DataIntegrityViolationException ex) {
-            AppRunDO existingActive = runMapper.selectActiveByRoom(room.getId());
-            if (existingActive != null && clientRequestId != null
-                    && clientRequestId.equals(existingActive.getClientRequestId())) {
-                return SubmitRunVO.builder()
-                        .runId(existingActive.getId())
-                        .status(existingActive.getStatus())
-                        .created(false)
-                        .build();
-            }
-            if (existingActive != null) {
-                throw new ClientException(AppErrorCode.APP_RUN_BUSY);
-            }
+        // Serialize submission with conversation/version mutations on the same per-app lock.
+        // The room is re-read under the lock so the run and its user message are always bound
+        // to the latest current conversation and base version.
+        if (!lockRegistry.tryLockNow(room.getId())) {
+            // Idempotent replay keeps working even while an executing run holds the lock (a
+            // client retry with the same clientRequestId must return the existing run).
             if (clientRequestId != null) {
                 AppRunDO existing = runMapper.selectByClientRequestId(room.getId(), clientRequestId);
                 if (existing != null) {
@@ -260,20 +208,157 @@ public class AppRunCoordinator {
                             .build();
                 }
             }
-            log.warn("Run submission conflicted. appId={}, runId={}", room.getId(), runId, ex);
-            throw new ClientException(AppErrorCode.APP_RUN_BUSY);
+            // An executing run holds the same lock: keep the original A020001 "active run"
+            // semantics in that case instead of reporting the generic lock-busy A020002.
+            if (runMapper.selectActiveByRoom(room.getId()) != null) {
+                throw new ClientException(AppErrorCode.APP_RUN_BUSY);
+            }
+            throw new ClientException(AppErrorCode.APP_SWITCH_BUSY);
         }
-        emitRunStatus(room.getId(), runId, builder.getId(), builder.getName(),
+        PreparedSubmission prepared;
+        try {
+            prepared = prepareSubmissionLocked(room, request, prompt, defaultModel, clientRequestId, runId);
+        } finally {
+            lockRegistry.unlock(room.getId());
+        }
+        if (prepared.replay() != null) {
+            return prepared.replay();
+        }
+        // Dispatch only after releasing the per-app lock: executeRun acquires the same lock on
+        // its own worker thread, so it must not race with the submission critical section.
+        emitRunStatus(room.getId(), runId, prepared.builder().getId(), prepared.builder().getName(),
                 AppRunStatus.QUEUED, "QUEUED", "已加入构建队列");
-        executions.put(runId, new ActiveExecution(runId, room.getId(), userId));
+        executions.put(runId, new ActiveExecution(runId, room.getId(), prepared.userId()));
         runExecutor.execute(() -> executeRun(runId));
         log.info("App run submitted. appId={}, runId={}, userId={}, model={}",
-                room.getId(), runId, userId, defaultModel.getModelName());
+                room.getId(), runId, prepared.userId(), defaultModel.getModelName());
         return SubmitRunVO.builder()
                 .runId(runId)
                 .status(AppRunStatus.QUEUED.name())
                 .created(true)
                 .build();
+    }
+
+    /**
+     * Persists a QUEUED run + its user message while the caller holds the per-app lock. The
+     * room is re-read under the lock; client-request-id replay, active-run busy and base
+     * version errors keep their original semantics and happen before anything is written.
+     */
+    private PreparedSubmission prepareSubmissionLocked(ChatRoomDO room, SubmitRunRequest request, String prompt,
+                                                       ModelConfigDO defaultModel, String clientRequestId,
+                                                       String runId) {
+        ChatRoomDO latestRoom = requireOwnedApp(room.getId());
+        String userId = latestRoom.getOwnerId();
+        String conversationId = StringUtils.hasText(latestRoom.getCurrentConversationId())
+                ? latestRoom.getCurrentConversationId().trim()
+                : latestRoom.getId();
+        if (clientRequestId != null) {
+            AppRunDO existing = runMapper.selectByClientRequestId(latestRoom.getId(), clientRequestId);
+            if (existing != null) {
+                return PreparedSubmission.ofReplay(existing);
+            }
+        }
+        AppRunDO active = runMapper.selectActiveByRoom(latestRoom.getId());
+        if (active != null) {
+            throw new ClientException(AppErrorCode.APP_RUN_BUSY);
+        }
+        String baseVersionId = latestRoom.getActiveVersionId();
+        if (StringUtils.hasText(request.getBaseVersionId())) {
+            AppVersionDO requestedBase = versionService.findVersion(latestRoom, request.getBaseVersionId());
+            if (requestedBase == null) {
+                throw new ClientException("指定的基线版本不存在", AppErrorCode.APP_VERSION_NOT_FOUND);
+            }
+            baseVersionId = requestedBase.getId();
+        }
+        if (!StringUtils.hasText(baseVersionId)) {
+            throw new ClientException("应用缺少可用版本，请重新创建应用", AppErrorCode.APP_INVALID_REQUEST);
+        }
+        // Run-scoped Skill / MCP mounts: an explicit request list replaces the conversation
+        // mount ([] clears it); an absent (null) list keeps whatever the conversation mounts.
+        // Both paths are validated strictly here (A020016 / A020017) before any run row exists.
+        AppConversationService.MountedCapabilities mounted =
+                conversationService.readCapabilities(latestRoom, conversationId);
+        AppCapabilitySnapshot capabilitySnapshot = capabilityService.resolve(userId,
+                request.getSkillIds() != null ? request.getSkillIds() : mounted.skillIds(),
+                request.getMcpConfigIds() != null ? request.getMcpConfigIds() : mounted.mcpConfigIds());
+        List<String> effectiveSkillIds = capabilityService.skillIds(capabilitySnapshot);
+        List<String> effectiveMcpConfigIds = capabilityService.mcpConfigIds(capabilitySnapshot);
+        boolean replaceMounts = request.getSkillIds() != null || request.getMcpConfigIds() != null;
+        String capabilitiesJson = capabilityService.toJson(capabilitySnapshot);
+        // Uploaded reference images: count (A020008), per-id ownership (A020018) and vision
+        // capability of the run's default model (A020019); snapshots keep the request order.
+        // All validation finishes before the conversation mount or any run row is written, so a
+        // rejected submission leaves the existing mounts and history untouched.
+        List<AppAttachmentVO> attachmentSnapshots =
+                attachmentService.resolveForRun(latestRoom, request.getAttachmentIds());
+        if (!attachmentSnapshots.isEmpty() && !supportsVision(defaultModel)) {
+            throw new ClientException(AppErrorCode.APP_VISION_MODEL_REQUIRED);
+        }
+        String attachmentsJson = attachmentService.toJson(attachmentSnapshots);
+        AgentDO builder = builderAgentService.ensureBuilderAgent(userId);
+        String baseId = baseVersionId;
+        String promptValue = prompt;
+        String conversationValue = conversationId;
+        Date now = new Date();
+        try {
+            transactionTemplate.executeWithoutResult(status -> {
+                // Mount replacement joins the run + user-message insert in the same transaction
+                // so a failed insert cannot leave the conversation pointing at rejected mounts.
+                if (replaceMounts) {
+                    conversationService.updateCapabilities(latestRoom, conversationValue,
+                            effectiveSkillIds, effectiveMcpConfigIds);
+                }
+                AppRunDO run = AppRunDO.builder()
+                        .id(runId)
+                        .roomId(latestRoom.getId())
+                        .userId(userId)
+                        .agentId(builder.getId())
+                        .prompt(promptValue)
+                        .conversationId(conversationValue)
+                        .clientRequestId(clientRequestId)
+                        .status(AppRunStatus.QUEUED.name())
+                        .phase("QUEUED")
+                        .baseVersionId(baseId)
+                        .modelConfigId(defaultModel.getId())
+                        .modelName(defaultModel.getModelName())
+                        .capabilities(capabilitiesJson)
+                        .attachments(attachmentsJson)
+                        .createTime(now)
+                        .updatedTime(now)
+                        .build();
+                runMapper.insert(run);
+                ChatMessageDO message = ChatMessageDO.builder()
+                        .roomId(latestRoom.getId())
+                        .conversationId(conversationValue)
+                        .senderType(AppConstants.SENDER_USER)
+                        .senderId(userId)
+                        .content(promptValue)
+                        .runId(runId)
+                        .capabilities(capabilitiesJson)
+                        .attachments(attachmentsJson)
+                        .createTime(now)
+                        .build();
+                messageMapper.insert(message);
+            });
+        } catch (DataIntegrityViolationException ex) {
+            AppRunDO existingActive = runMapper.selectActiveByRoom(latestRoom.getId());
+            if (existingActive != null && clientRequestId != null
+                    && clientRequestId.equals(existingActive.getClientRequestId())) {
+                return PreparedSubmission.ofReplay(existingActive);
+            }
+            if (existingActive != null) {
+                throw new ClientException(AppErrorCode.APP_RUN_BUSY);
+            }
+            if (clientRequestId != null) {
+                AppRunDO existing = runMapper.selectByClientRequestId(latestRoom.getId(), clientRequestId);
+                if (existing != null) {
+                    return PreparedSubmission.ofReplay(existing);
+                }
+            }
+            log.warn("Run submission conflicted. appId={}, runId={}", latestRoom.getId(), runId, ex);
+            throw new ClientException(AppErrorCode.APP_RUN_BUSY);
+        }
+        return new PreparedSubmission(runId, userId, builder, null);
     }
 
     public List<AppRunVO> listRuns(String appId, int limit) {
@@ -477,6 +562,43 @@ public class AppRunCoordinator {
                 return;
             }
 
+            // Run-scoped capabilities: the snapshot persisted at submission provides the extra
+            // Skill / MCP ids handed to the AgentBuilder; it filters out anything disabled or
+            // deleted since submission without failing the run.
+            AppCapabilitySnapshot runCapabilities = capabilityService.parseSnapshot(run.getCapabilities());
+            List<String> runSkillIds = capabilityService.skillIds(runCapabilities);
+            List<String> runMcpConfigIds = capabilityService.mcpConfigIds(runCapabilities);
+            // Run-scoped reference images: re-read rows + bytes now. A missing row/file fails the
+            // run (A020018) and a default model that no longer accepts images fails it (A020019),
+            // so an image the user selected is never silently dropped.
+            ModelConfigDO builderModel = modelConfigService.getDefaultForUser(userId);
+            boolean builderVision = supportsVision(builderModel);
+            boolean hasAttachments = StringUtils.hasText(run.getAttachments());
+            List<AppAttachmentVO> attachmentSnapshots = attachmentService.parseSnapshots(run.getAttachments());
+            if (hasAttachments && attachmentSnapshots.isEmpty()) {
+                finalizeTerminal(run, active, room, baseVersion, AppRunStatus.FAILED,
+                        AppErrorCode.APP_ATTACHMENT_UNAVAILABLE.code(),
+                        "用户上传的图片不存在或已失效", null);
+                return;
+            }
+            List<AttachmentPayload> attachmentPayloads = List.of();
+            if (!attachmentSnapshots.isEmpty()) {
+                if (!builderVision) {
+                    finalizeTerminal(run, active, room, baseVersion, AppRunStatus.FAILED,
+                            AppErrorCode.APP_VISION_MODEL_REQUIRED.code(),
+                            AppErrorCode.APP_VISION_MODEL_REQUIRED.message(), null);
+                    return;
+                }
+                try {
+                    attachmentPayloads = attachmentService.loadPayloadsForRun(room, attachmentSnapshots);
+                } catch (RuntimeException ex) {
+                    finalizeTerminal(run, active, room, baseVersion, AppRunStatus.FAILED,
+                            AppErrorCode.APP_ATTACHMENT_UNAVAILABLE.code(),
+                            readableMessage(ex, "用户上传的图片不存在或已失效"), null);
+                    return;
+                }
+            }
+
             // PREPARING: ensure application root == base version and runtime is available.
             transition(run, AppRunStatus.PREPARING, "PREPARING_SANDBOX", "正在准备应用运行环境与沙箱", true);
             try {
@@ -499,14 +621,16 @@ public class AppRunCoordinator {
                 return;
             }
 
-            // Build the agent with run-scoped platform tools.
+            // Build the agent with run-scoped platform tools; mounted Skill/MCP ids add to the
+            // builder agent's own binding for this run only (never persisted on the agent row).
             AppTools appTools = new AppTools(appId, runId, userId, builder.getId(), builder.getName(),
-                    room, previewService, verificationService, eventService, properties);
+                    room, previewService, verificationService, eventService, properties, builderVision);
             Toolkit toolkit = new Toolkit();
             toolkit.registerTool(appTools);
             HarnessAgent harnessAgent;
             try {
-                harnessAgent = agentBuilder.build(builder, appId, toolkit);
+                harnessAgent = agentBuilder.build(builder, appId, toolkit, builderVision,
+                        properties.getMaxAgentIters(), runSkillIds, runMcpConfigIds);
             } catch (RuntimeException ex) {
                 if (active.cancelRequested.get()) {
                     finalizeTerminal(run, active, room, baseVersion, AppRunStatus.CANCELLED, "CANCELLED",
@@ -520,6 +644,15 @@ public class AppRunCoordinator {
             }
             active.harnessAgent = harnessAgent;
 
+            // App builder runs are unattended and have no confirmation UI. AgentScope evaluates
+            // non-read-only MCP tools as ASK by default, which would leave a mounted MCP tool
+            // call (e.g. image generation) paused in an ASKING state forever. Grant a per-run
+            // permission context in BYPASS mode for this (user, session) so every mounted MCP
+            // tool executes directly; the context is scoped to the builder's own session.
+            String sessionId = StringUtils.hasText(run.getConversationId()) ? run.getConversationId() : appId;
+            harnessAgent.replacePermissionContext(userId, sessionId,
+                    PermissionContextState.builder().mode(PermissionMode.BYPASS).build());
+
             transition(run, AppRunStatus.RUNNING, "BUILDING", "正在生成应用", false);
             if (active.cancelRequested.get()) {
                 finalizeTerminal(run, active, room, baseVersion, AppRunStatus.CANCELLED, "CANCELLED",
@@ -528,12 +661,16 @@ public class AppRunCoordinator {
             }
 
             // RUNNING: stream the agent; events are persisted by AppEventService before broadcast.
+            // The conversation id is the Agent session id: a new conversation starts with an
+            // empty model context while still sharing the app-level workspace ({@code appId}).
             RuntimeContext context = RuntimeContext.builder()
-                    .sessionId(appId)
+                    .sessionId(sessionId)
                     .userId(userId)
                     .build();
             final AppRunDO eventRun = run;
-            Disposable subscription = harnessAgent.streamEvents(new UserMessage(run.getPrompt()), context)
+            // TextBlock(prompt + 图片说明) + one ImageBlock(Base64Source) per uploaded image.
+            UserMessage userMessage = AppUserMessageBuilder.build(run.getPrompt(), attachmentPayloads);
+            Disposable subscription = harnessAgent.streamEvents(userMessage, context)
                     .doOnNext(event -> handleAgentEvent(eventRun, active, event))
                     .doOnError(ex -> {
                         active.error.compareAndSet(null, ex);
@@ -622,7 +759,12 @@ public class AppRunCoordinator {
             Date endTime = new Date();
             room.setActiveVersionId(version.getId());
             room.setUpdateTime(endTime);
-            roomMapper.updateById(room);
+            // Single-column update: keep concurrent changes to other room columns (title,
+            // current_conversation_id, ...) intact instead of writing a stale whole row back.
+            roomMapper.update(null, Wrappers.<ChatRoomDO>lambdaUpdate()
+                    .eq(ChatRoomDO::getId, room.getId())
+                    .set(ChatRoomDO::getActiveVersionId, version.getId())
+                    .set(ChatRoomDO::getUpdateTime, endTime));
             run.setStatus(AppRunStatus.SUCCEEDED.name());
             run.setPhase("DONE");
             run.setResultVersionId(version.getId());
@@ -880,6 +1022,8 @@ public class AppRunCoordinator {
         try {
             ChatMessageDO message = ChatMessageDO.builder()
                     .roomId(run.getRoomId())
+                    .conversationId(StringUtils.hasText(run.getConversationId())
+                            ? run.getConversationId() : run.getRoomId())
                     .senderType(AppConstants.SENDER_AGENT)
                     .senderId(active.agentId != null ? active.agentId : run.getAgentId())
                     .content(content)
@@ -1002,11 +1146,14 @@ public class AppRunCoordinator {
                 resultVersionNo = version.getVersionNo();
             }
         }
+        AppCapabilitySnapshot capabilities = capabilityService.parseSnapshot(run.getCapabilities());
+        List<AppAttachmentVO> attachments = attachmentService.parseSnapshots(run.getAttachments());
         return AppRunVO.builder()
                 .id(run.getId())
                 .runId(run.getId())
                 .appId(run.getRoomId())
                 .prompt(run.getPrompt())
+                .conversationId(run.getConversationId())
                 .status(run.getStatus())
                 .phase(run.getPhase())
                 .baseVersionId(run.getBaseVersionId())
@@ -1015,6 +1162,8 @@ public class AppRunCoordinator {
                 .errorCode(run.getErrorCode())
                 .errorMessage(run.getErrorMessage())
                 .modelName(run.getModelName())
+                .attachments(attachments.isEmpty() ? null : attachments)
+                .capabilities(capabilities)
                 .verification(verification)
                 .createTime(run.getCreateTime())
                 .startTime(run.getStartTime())
@@ -1079,6 +1228,10 @@ public class AppRunCoordinator {
             throw new ServiceException("运行记录不存在", AppErrorCode.APP_RUN_NOT_FOUND);
         }
         return run;
+    }
+
+    private boolean supportsVision(ModelConfigDO model) {
+        return model != null && Integer.valueOf(1).equals(model.getSupportsVision());
     }
 
     private boolean isTerminal(AppRunDO run) {
@@ -1159,6 +1312,21 @@ public class AppRunCoordinator {
     /** Lightweight diagnostic of the last build result (unused in production flow). */
     public BuildResult buildOnly(ChatRoomDO room) {
         return verificationService.runBuild(room);
+    }
+
+    /**
+     * Outcome of the lock-held submission phase: either a replay of an existing run
+     * ({@code replay != null}) or a newly persisted QUEUED run to emit/dispatch after unlock.
+     */
+    private record PreparedSubmission(String runId, String userId, AgentDO builder, SubmitRunVO replay) {
+
+        private static PreparedSubmission ofReplay(AppRunDO run) {
+            return new PreparedSubmission(run.getId(), null, null, SubmitRunVO.builder()
+                    .runId(run.getId())
+                    .status(run.getStatus())
+                    .created(false)
+                    .build());
+        }
     }
 
     private static final class ActiveExecution {

@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS t_model_config
     endpoint_url varchar(512) NOT NULL,
     model_name   varchar(128) DEFAULT NULL,
     enabled      smallint     NOT NULL DEFAULT 0,
+    supports_vision smallint  NOT NULL DEFAULT 0,
     create_time  timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     update_time  timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     deleted      integer      NOT NULL DEFAULT 0,
@@ -88,7 +89,9 @@ CREATE TABLE IF NOT EXISTS t_chat_room
     agent_ids   jsonb        DEFAULT NULL,
     room_type   varchar(16)  NOT NULL DEFAULT 'CHAT',
     app_template varchar(64) DEFAULT NULL,
+    app_template_name varchar(128) DEFAULT NULL,
     active_version_id varchar(64) DEFAULT NULL,
+    current_conversation_id varchar(64) DEFAULT NULL,
     create_time timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     update_time timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     deleted     integer      NOT NULL DEFAULT 0,
@@ -107,6 +110,9 @@ CREATE TABLE IF NOT EXISTS t_chat_message
     content     text        DEFAULT NULL,
     tool_events jsonb       DEFAULT NULL,
     run_id      varchar(64) DEFAULT NULL,
+    conversation_id varchar(64) DEFAULT NULL,
+    capabilities jsonb      DEFAULT NULL,
+    attachments jsonb       DEFAULT NULL,
     create_time timestamp   NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id)
 );
@@ -191,6 +197,7 @@ CREATE TABLE IF NOT EXISTS t_app_run
     user_id           varchar(64)  NOT NULL,
     agent_id          varchar(64)  DEFAULT NULL,
     prompt            text         NOT NULL,
+    conversation_id   varchar(64)  DEFAULT NULL,
     client_request_id varchar(64)  DEFAULT NULL,
     status            varchar(24)  NOT NULL,
     phase             varchar(32)  DEFAULT NULL,
@@ -202,6 +209,8 @@ CREATE TABLE IF NOT EXISTS t_app_run
     error_message     text         DEFAULT NULL,
     verification      jsonb        DEFAULT NULL,
     token_usage       jsonb        DEFAULT NULL,
+    capabilities      jsonb        DEFAULT NULL,
+    attachments       jsonb        DEFAULT NULL,
     create_time       timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     start_time        timestamp    DEFAULT NULL,
     end_time          timestamp    DEFAULT NULL,
@@ -266,6 +275,89 @@ CREATE TABLE IF NOT EXISTS t_app_preview
     PRIMARY KEY (room_id)
 );
 
+CREATE TABLE IF NOT EXISTS t_app_template
+(
+    id                varchar(64)   NOT NULL,
+    user_id           varchar(64)   NOT NULL,
+    name              varchar(128)  NOT NULL,
+    source_app_id     varchar(64)   DEFAULT NULL,
+    source_app_name   varchar(128)  DEFAULT NULL,
+    source_version_id varchar(64)   DEFAULT NULL,
+    source_version_no integer       DEFAULT NULL,
+    snapshot_path     varchar(1024) NOT NULL,
+    tree_hash         varchar(128)  NOT NULL,
+    file_count        integer       NOT NULL DEFAULT 0,
+    size_bytes        bigint        NOT NULL DEFAULT 0,
+    thumbnail_path    varchar(1024) DEFAULT NULL,
+    create_time       timestamp     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    update_time       timestamp     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id)
+);
+CREATE INDEX IF NOT EXISTS idx_app_template_user ON t_app_template (user_id, create_time DESC);
+
+CREATE TABLE IF NOT EXISTS t_app_template_preview
+(
+    template_id      varchar(64)  NOT NULL,
+    provider         varchar(32)  NOT NULL DEFAULT 'docker',
+    container_name   varchar(128) DEFAULT NULL,
+    container_id     varchar(128) DEFAULT NULL,
+    host_port        integer      DEFAULT NULL,
+    preview_url      varchar(512) DEFAULT NULL,
+    status           varchar(24)  NOT NULL DEFAULT 'STOPPED',
+    tree_hash        varchar(128) DEFAULT NULL,
+    dependency_hash  varchar(128) DEFAULT NULL,
+    last_error       text         DEFAULT NULL,
+    error_code       varchar(32)  DEFAULT NULL,
+    last_active_time timestamp    DEFAULT NULL,
+    create_time      timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    update_time      timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (template_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_app_template_preview_port
+    ON t_app_template_preview (host_port) WHERE host_port IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_app_template_preview_active
+    ON t_app_template_preview (status, last_active_time);
+
+-- ---------------------------------------------------------------------------
+-- App build conversations (keep in sync with
+-- bootstrap/src/main/resources/sql/2026-12-26-app-conversation.sql)
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS t_app_conversation
+(
+    id             varchar(64)  NOT NULL,
+    room_id        varchar(64)  NOT NULL,
+    user_id        varchar(64)  NOT NULL,
+    seq_no         integer      NOT NULL,
+    skill_ids      jsonb        DEFAULT NULL,
+    mcp_config_ids jsonb        DEFAULT NULL,
+    create_time    timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    update_time    timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uk_app_conversation_seq ON t_app_conversation (room_id, seq_no);
+CREATE INDEX IF NOT EXISTS idx_app_conversation_room ON t_app_conversation (room_id, seq_no);
+
+-- ---------------------------------------------------------------------------
+-- App composer image attachments (keep in sync with
+-- bootstrap/src/main/resources/sql/2026-12-26-app-composer.sql)
+-- Image files live under {workspace}/{userId}/{appId}/attachments and are never
+-- part of output / version snapshots / the file tree.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS t_app_attachment
+(
+    id              varchar(64)  NOT NULL,
+    room_id         varchar(64)  NOT NULL,
+    user_id         varchar(64)  NOT NULL,
+    conversation_id varchar(64)  DEFAULT NULL,
+    file_name       varchar(255) NOT NULL,
+    mime_type       varchar(64)  NOT NULL,
+    size_bytes      bigint       NOT NULL DEFAULT 0,
+    storage_name    varchar(255) NOT NULL,
+    create_time     timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id)
+);
+CREATE INDEX IF NOT EXISTS idx_app_attachment_room ON t_app_attachment (room_id, create_time);
+
 -- ---------------------------------------------------------------------------
 -- update_time 触发器
 -- ---------------------------------------------------------------------------
@@ -317,6 +409,11 @@ CREATE TRIGGER trg_t_app_run_updated_time
 DROP TRIGGER IF EXISTS trg_t_app_preview_update_time ON t_app_preview;
 CREATE TRIGGER trg_t_app_preview_update_time
     BEFORE UPDATE ON t_app_preview
+    FOR EACH ROW EXECUTE FUNCTION set_update_time();
+
+DROP TRIGGER IF EXISTS trg_t_app_template_preview_update_time ON t_app_template_preview;
+CREATE TRIGGER trg_t_app_template_preview_update_time
+    BEFORE UPDATE ON t_app_template_preview
     FOR EACH ROW EXECUTE FUNCTION set_update_time();
 
 -- ---------------------------------------------------------------------------

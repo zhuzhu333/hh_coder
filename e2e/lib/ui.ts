@@ -104,15 +104,79 @@ export function appIdFromUrl(url: string): string | null {
   }
 }
 
-/** 通过登录页 UI 登录并进入应用工坊首页。 */
+/**
+ * 等待指定元素完成客户端 hydration：React 接管后会在真实 DOM 节点上留下
+ * `__reactProps$…` / `__reactFiber$…` 内部键。next dev（按需编译、客户端 chunk 稍晚到达）下，
+ * SSR 表单可能先于 hydration 可见；此时立即 fill 会被受控输入的 hydration 清空，
+ * 点击提交后表现为「请输入用户名和密码」或提交无反应。生产构建/已预热页面通常瞬间完成。
+ * 等待超时（如未来 React 内部键变化）不抛错，由调用方的有界重填/重试兜底。
+ */
+async function waitForReactHydration(page: Page, testId: string, timeoutMs = 12_000): Promise<boolean> {
+  try {
+    await page.waitForFunction(
+      (id) => {
+        const element = document.querySelector(`[data-testid="${id}"]`);
+        if (!element) return false;
+        return Object.keys(element).some(
+          (key) => key.startsWith('__reactProps$') || key.startsWith('__reactFiber$'),
+        );
+      },
+      testId,
+      { timeout: timeoutMs, polling: 100 },
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 填写受控输入并确认值在 hydration 后仍被保留；被清空时有界重填（next dev hydration 竞态兜底）。 */
+async function fillControlledInput(page: Page, locator: Locator, value: string): Promise<void> {
+  for (let round = 0; round < 10; round += 1) {
+    await locator.fill(value);
+    await page.waitForTimeout(80);
+    if ((await locator.inputValue().catch(() => '')) !== value) continue;
+    // 再等一个短窗口：避免 hydration 恰好在第一次校验之后才完成并把值清空
+    await page.waitForTimeout(150);
+    if ((await locator.inputValue().catch(() => '')) === value) return;
+  }
+  throw new Error(`输入框填写后未能保持值（疑似客户端 hydration 异常）：${value.slice(0, 24)}…`);
+}
+
+/**
+ * 通过登录页 UI 登录并进入应用工坊首页。
+ * 兼容 next dev 的 hydration 竞态：先等 React 接管再填写；若仍因「表单为空」未跳转则有界重试
+ * （仅对 hydration 竞态重试；账号/密码错误等真实错误直接抛出并携带页面提示）。
+ */
 export async function loginViaUi(page: Page, username: string, password: string): Promise<void> {
-  await page.goto('/login', { waitUntil: 'domcontentloaded' });
-  await page.getByTestId('login-username').waitFor({ state: 'visible', timeout: TIMEOUTS.uiMs });
-  await page.getByTestId('login-username').fill(username);
-  await page.getByTestId('login-password').fill(password);
-  await page.getByTestId('login-submit').click();
-  await expect(page).toHaveURL(/\/console\/apps(?:\/|\?|#|$)/, { timeout: TIMEOUTS.uiMs });
-  await page.getByTestId('app-home').waitFor({ state: 'visible', timeout: TIMEOUTS.uiMs });
+  const usernameInput = page.getByTestId('login-username');
+  const passwordInput = page.getByTestId('login-password');
+  const submitButton = page.getByTestId('login-submit');
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    await page.goto('/login', { waitUntil: 'domcontentloaded' });
+    await usernameInput.waitFor({ state: 'visible', timeout: TIMEOUTS.uiMs });
+    await waitForReactHydration(page, 'login-username');
+    await fillControlledInput(page, usernameInput, username);
+    await fillControlledInput(page, passwordInput, password);
+    await submitButton.click().catch(() => undefined);
+    try {
+      await expect(page).toHaveURL(/\/console\/apps(?:\/|\?|#|$)/, { timeout: 30_000 });
+      await page.getByTestId('app-home').waitFor({ state: 'visible', timeout: TIMEOUTS.uiMs });
+      return;
+    } catch (error) {
+      lastError = error;
+      const alertText = await page.getByTestId('login-error').innerText().catch(() => '');
+      if (alertText && !/请输入用户名和密码/.test(alertText)) {
+        throw new Error(`登录失败：${alertText}`);
+      }
+      console.warn(
+        `[ui] 登录第 ${attempt}/3 次未进入 /console/apps（可能 next dev hydration 竞态，alert="${alertText}"），重试…`,
+      );
+      await page.waitForTimeout(1000);
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(`登录失败：${String(lastError)}`);
 }
 
 export async function gotoHome(page: Page): Promise<void> {
@@ -137,7 +201,9 @@ export async function createAppViaHero(
     try {
       await gotoHome(page);
       await page.getByTestId('hero-prompt-input').waitFor({ state: 'visible', timeout: TIMEOUTS.uiMs });
-      await page.getByTestId('hero-prompt-input').fill(prompt);
+      // next dev 下 SSR 输入框先于 hydration 可见：等 React 接管并确认值未被清空后再提交。
+      await waitForReactHydration(page, 'hero-prompt-input');
+      await fillControlledInput(page, page.getByTestId('hero-prompt-input'), prompt);
       await page.getByTestId('hero-build-button').click();
       await expect
         .poll(() => appIdFromUrl(page.url()), { timeout, message: '点击构建后应跳转到 /console/apps/{appId}' })
@@ -162,6 +228,73 @@ export async function createAppViaHero(
 export async function openWorkbench(page: Page, appId: string): Promise<void> {
   await page.goto(`/console/apps/${appId}`, { waitUntil: 'domcontentloaded' });
   await page.getByTestId('app-workbench').waitFor({ state: 'visible', timeout: TIMEOUTS.uiMs });
+}
+
+// ---------------------------------------------------------------------------
+// 模板体验（07）：首页模板卡片 → /console/templates/{templateId} 体验页
+// ---------------------------------------------------------------------------
+
+/** 首页模板卡片（`data-testid=app-template-card` + `data-template-id`）。 */
+export function templateCard(page: Page, templateId: string): Locator {
+  return page.locator(`[data-testid="app-template-card"][data-template-id="${templateId}"]`);
+}
+
+/** 模板卡片主链接（`app-template-card-link`，整卡封面/名称/元信息可点 → 体验页）。 */
+export function templateCardLink(page: Page, templateId: string): Locator {
+  return templateCard(page, templateId).getByTestId('app-template-card-link');
+}
+
+/** 打开模板体验页 `/console/templates/{templateId}` 并等待页面根节点出现（不等待预览 RUNNING）。 */
+export async function openTemplateExperience(page: Page, templateId: string): Promise<void> {
+  await page.goto(`/console/templates/${encodeURIComponent(templateId)}`, { waitUntil: 'domcontentloaded' });
+  await page.getByTestId('template-experience-page').waitFor({ state: 'visible', timeout: TIMEOUTS.uiMs });
+}
+
+/** 体验页当前 phase（根节点 `data-phase`：loading/starting/running/paused/error/unavailable/notFound）。 */
+export async function templateExperiencePhase(page: Page): Promise<string> {
+  const root = page.getByTestId('template-experience-page');
+  if ((await root.count()) === 0) return '';
+  return (await root.first().getAttribute('data-phase')) ?? '';
+}
+
+/** 体验页 iframe（复用 preview-frame 语义：独立源、sandbox、referrerPolicy、无 token）。 */
+export function templateExperienceFrame(page: Page): FrameLocator {
+  return previewFrame(page);
+}
+
+/** 等待体验页根节点 `data-phase` 变为指定值。 */
+export async function waitForTemplateExperiencePhase(
+  page: Page,
+  phase: 'starting' | 'running' | 'paused' | 'error' | 'unavailable' | 'notFound',
+  timeoutMs = 360_000,
+): Promise<void> {
+  await expect
+    .poll(() => templateExperiencePhase(page), {
+      timeout: timeoutMs,
+      intervals: [200, 400, 600, 1000],
+      message: `体验页 data-phase 应变为 ${phase}`,
+    })
+    .toBe(phase);
+}
+
+/**
+ * 等待模板体验进入 RUNNING 且 iframe 就绪：
+ * 根节点 `data-phase=running` → `preview-frame` iframe 可见 → 就绪提示条 `template-experience-ready`
+ * 出现（由 iframe `onLoad` 触发）。等价于应用工作台的 waitForPreviewApp，但额外校验体验页状态机。
+ */
+export async function waitForTemplateExperienceRunning(
+  page: Page,
+  options: { timeoutMs?: number; readyTimeoutMs?: number } = {},
+): Promise<void> {
+  const timeoutMs = options.timeoutMs ?? 360_000;
+  const deadline = Date.now() + timeoutMs;
+  await waitForTemplateExperiencePhase(page, 'running', timeoutMs);
+  await page
+    .locator('iframe[data-testid="preview-frame"]')
+    .waitFor({ state: 'visible', timeout: Math.max(5_000, deadline - Date.now()) });
+  await page
+    .getByTestId('template-experience-ready')
+    .waitFor({ state: 'visible', timeout: options.readyTimeoutMs ?? 120_000 });
 }
 
 /** 预览 iframe（契约：preview-frame 必须是 iframe，独立源、无 satoken）。 */

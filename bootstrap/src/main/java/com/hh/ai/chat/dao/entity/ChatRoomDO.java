@@ -49,7 +49,12 @@ public class ChatRoomDO {
 
     private String appTemplate;
 
+    private String appTemplateName;
+
     private String activeVersionId;
+
+    /** Current build conversation id of an APP room; null falls back to the room id. */
+    private String currentConversationId;
 
     @TableField(fill = FieldFill.INSERT)
     private Date createTime;

@@ -18,6 +18,8 @@ package com.hh.ai.app.controller.request;
 
 import lombok.Data;
 
+import java.util.List;
+
 @Data
 public class SubmitRunRequest {
 
@@ -26,4 +28,13 @@ public class SubmitRunRequest {
     private String baseVersionId;
 
     private String clientRequestId;
+
+    /** Run-scoped Skill mounts; null keeps the conversation's current mount, [] clears it. */
+    private List<String> skillIds;
+
+    /** Run-scoped MCP config mounts; null keeps the conversation's current mount, [] clears it. */
+    private List<String> mcpConfigIds;
+
+    /** Uploaded image attachment ids for this run, in request order (optional). */
+    private List<String> attachmentIds;
 }

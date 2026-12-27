@@ -25,21 +25,30 @@ import com.hh.ai.app.enums.AppErrorCode;
 import com.hh.ai.app.enums.AppEventType;
 import com.hh.ai.app.model.BuildResult;
 import com.hh.ai.app.model.ConsoleResult;
+import com.hh.ai.app.model.ScreenshotCapture;
 import com.hh.ai.app.service.AppEventService;
 import com.hh.ai.app.service.AppPreviewService;
 import com.hh.ai.app.service.AppVerificationService;
 import com.hh.ai.chat.dao.entity.ChatRoomDO;
 import com.hh.ai.framework.exception.ServiceException;
+import io.agentscope.core.message.Base64Source;
+import io.agentscope.core.message.ImageBlock;
+import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.message.ToolResultBlock;
+import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
+import io.agentscope.core.tool.Toolkit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -93,7 +102,7 @@ class AppToolsTest {
         when(eventService.append(anyString(), anyString(), any(AppEventType.class), any(), any(), anyMap()))
                 .thenAnswer(invocation -> AppRunEventVO.builder().build());
         tools = new AppTools(APP_ID, RUN_ID, USER_ID, AGENT_ID, "应用构建师", room,
-                previewService, verificationService, eventService, properties);
+                previewService, verificationService, eventService, properties, true);
     }
 
     // ------------------------------------------------------------------
@@ -374,35 +383,50 @@ class AppToolsTest {
 
     @Test
     void screenshotReturnsRelativeArtifactPathAndNormalizesDevice() throws Exception {
-        when(previewService.screenshot(eq(APP_ID), eq(USER_ID), anyString()))
-                .thenAnswer(invocation -> "artifacts/screenshot-" + invocation.getArgument(2) + "-1700000000000.png");
+        when(previewService.captureScreenshot(eq(APP_ID), eq(USER_ID), anyString()))
+                .thenAnswer(invocation -> new ScreenshotCapture(
+                        "artifacts/screenshot-" + invocation.getArgument(2) + "-1700000000000.png",
+                        "png-bytes".getBytes(StandardCharsets.UTF_8)));
 
-        JsonNode desktop = parse(tools.appScreenshot(null));
+        ToolResultBlock desktopResult = tools.appScreenshot(null);
+        assertThat(desktopResult.getState()).isEqualTo(ToolResultState.SUCCESS);
+        JsonNode desktop = parse(textOf(desktopResult));
         assertThat(desktop.path("ok").asBoolean()).isTrue();
         assertThat(desktop.path("device").asText()).isEqualTo("desktop");
         assertThat(desktop.path("path").asText()).isEqualTo("artifacts/screenshot-desktop-1700000000000.png");
         assertThat(desktop.path("summary").asText()).contains("screenshot-desktop-1700000000000.png");
         assertThat(desktop.path("path").asText()).doesNotContain(":").doesNotContain("\\");
+        assertThat(desktop.path("imageIncluded").asBoolean()).isTrue();
+        ImageBlock image = imageOf(desktopResult);
+        assertThat(image).isNotNull();
+        assertThat(image.getSource()).isInstanceOf(Base64Source.class);
+        Base64Source source = (Base64Source) image.getSource();
+        assertThat(source.getMediaType()).isEqualTo("image/png");
+        assertThat(source.getData()).isEqualTo(
+                Base64.getEncoder().encodeToString("png-bytes".getBytes(StandardCharsets.UTF_8)));
 
-        JsonNode mobile = parse(tools.appScreenshot("MOBILE"));
+        JsonNode mobile = parse(textOf(tools.appScreenshot("MOBILE")));
         assertThat(mobile.path("ok").asBoolean()).isTrue();
         assertThat(mobile.path("device").asText()).isEqualTo("mobile");
         assertThat(mobile.path("path").asText()).isEqualTo("artifacts/screenshot-mobile-1700000000000.png");
 
-        JsonNode unknown = parse(tools.appScreenshot("tablet"));
+        JsonNode unknown = parse(textOf(tools.appScreenshot("tablet")));
         assertThat(unknown.path("device").asText()).isEqualTo("desktop");
-        verify(previewService, times(2)).screenshot(APP_ID, USER_ID, "desktop");
-        verify(previewService).screenshot(APP_ID, USER_ID, "mobile");
+        verify(previewService, times(2)).captureScreenshot(APP_ID, USER_ID, "desktop");
+        verify(previewService).captureScreenshot(APP_ID, USER_ID, "mobile");
     }
 
     @Test
     void screenshotFailureIsReturnedAsOkFalseAndSanitized() throws Exception {
-        when(previewService.screenshot(eq(APP_ID), eq(USER_ID), anyString())).thenThrow(new ServiceException(
+        when(previewService.captureScreenshot(eq(APP_ID), eq(USER_ID), anyString())).thenThrow(new ServiceException(
                 "应用截图失败：Chromium 启动失败 apiKey=sk-live-SECRET-1234567890 at C:\\orca\\hh_coder\\workspace\\x",
                 AppErrorCode.APP_RUNTIME_UNAVAILABLE));
 
-        String result = tools.appScreenshot("desktop");
+        ToolResultBlock resultBlock = tools.appScreenshot("desktop");
+        String result = textOf(resultBlock);
 
+        assertThat(resultBlock.getState()).isEqualTo(ToolResultState.ERROR);
+        assertThat(imageOf(resultBlock)).isNull();
         JsonNode node = parse(result);
         assertThat(node.path("ok").asBoolean()).isFalse();
         assertThat(node.path("device").asText()).isEqualTo("desktop");
@@ -411,6 +435,40 @@ class AppToolsTest {
         assertThat(summary).contains("截图失败").contains("Chromium 启动失败").contains("******");
         assertThat(summary).doesNotContain("SECRET-1234567890").doesNotContain("hh_coder").doesNotContain("orca");
         assertThat(result.length()).isLessThan(4500);
+    }
+
+    @Test
+    void screenshotWithoutVisionModelReturnsPathOnlyText() throws Exception {
+        when(previewService.captureScreenshot(eq(APP_ID), eq(USER_ID), anyString()))
+                .thenReturn(new ScreenshotCapture("artifacts/screenshot-desktop-1.png",
+                        "png-bytes".getBytes(StandardCharsets.UTF_8)));
+        AppTools noVision = new AppTools(APP_ID, RUN_ID, USER_ID, AGENT_ID, "应用构建师", room,
+                previewService, verificationService, eventService, properties, false);
+
+        ToolResultBlock block = noVision.appScreenshot("desktop");
+
+        assertThat(imageOf(block)).isNull();
+        JsonNode node = parse(textOf(block));
+        assertThat(node.path("ok").asBoolean()).isTrue();
+        assertThat(node.path("imageIncluded").asBoolean()).isFalse();
+        assertThat(node.path("path").asText()).isEqualTo("artifacts/screenshot-desktop-1.png");
+        assertThat(node.path("summary").asText()).contains("支持图片输入");
+    }
+
+    @Test
+    void screenshotOverSizeLimitFallsBackToPathOnlyText() throws Exception {
+        properties.setScreenshotImageMaxBytes(4);
+        when(previewService.captureScreenshot(eq(APP_ID), eq(USER_ID), anyString()))
+                .thenReturn(new ScreenshotCapture("artifacts/screenshot-desktop-1.png",
+                        "png-bytes".getBytes(StandardCharsets.UTF_8)));
+
+        ToolResultBlock block = tools.appScreenshot("desktop");
+
+        assertThat(imageOf(block)).isNull();
+        JsonNode node = parse(textOf(block));
+        assertThat(node.path("ok").asBoolean()).isTrue();
+        assertThat(node.path("imageIncluded").asBoolean()).isFalse();
+        assertThat(node.path("summary").asText()).contains("图片过大");
     }
 
     // ------------------------------------------------------------------
@@ -524,6 +582,13 @@ class AppToolsTest {
         assertThat(typeCaptor.getValue()).isEqualTo(AppEventType.VERIFY_RESULT);
     }
 
+    @Test
+    void toolkitRegistersPlatformToolsIncludingImageReturningScreenshot() {
+        Toolkit toolkit = new Toolkit();
+
+        toolkit.registerTool(tools);
+    }
+
     // ------------------------------------------------------------------
     // helpers
     // ------------------------------------------------------------------
@@ -546,5 +611,22 @@ class AppToolsTest {
             fail("tool result is not valid JSON: " + json, ex);
             return null;
         }
+    }
+
+    private static String textOf(ToolResultBlock result) {
+        return result.getOutput().stream()
+                .filter(TextBlock.class::isInstance)
+                .map(TextBlock.class::cast)
+                .map(TextBlock::getText)
+                .findFirst()
+                .orElse("");
+    }
+
+    private static ImageBlock imageOf(ToolResultBlock result) {
+        return result.getOutput().stream()
+                .filter(ImageBlock.class::isInstance)
+                .map(ImageBlock.class::cast)
+                .findFirst()
+                .orElse(null);
     }
 }

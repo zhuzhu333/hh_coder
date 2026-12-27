@@ -44,6 +44,9 @@ public class AppRunDO {
 
     private String prompt;
 
+    /** Build conversation the run was submitted in; also the Agent runtime session id. */
+    private String conversationId;
+
     private String clientRequestId;
 
     private String status;
@@ -61,6 +64,12 @@ public class AppRunDO {
     private String errorCode;
 
     private String errorMessage;
+
+    /** JSON string containing the run-scoped capability snapshot (skills/mcpConfigs). */
+    private String capabilities;
+
+    /** JSON string containing the run-scoped uploaded image attachment descriptors. */
+    private String attachments;
 
     /** JSON string containing the final gate verification result. */
     private String verification;

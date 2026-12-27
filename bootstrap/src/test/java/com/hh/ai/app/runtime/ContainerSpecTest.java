@@ -58,12 +58,14 @@ class ContainerSpecTest {
         assertThat(spec.getContainerPort()).isEqualTo(5173);
         assertThat(spec.getMemoryMb()).isEqualTo(2048);
         assertThat(spec.getCpuCount()).isEqualTo(2.0d);
-        assertThat(spec.getPidsLimit()).isEqualTo(256);
+        assertThat(spec.getPidsLimit()).isEqualTo(1024);
         assertThat(spec.getEgressMode()).isEqualTo("public");
         assertThat(spec.getExtraEnv()).isEmpty();
         assertThat(spec.getCapAdd()).isEmpty();
         assertThat(spec.getHostPort()).isNull();
         assertThat(spec.getHmrPort()).isNull();
+        assertThat(spec.isHmrEnabled()).isTrue();
+        assertThat(spec.getKind()).isEqualTo("app");
     }
 
     @Test
@@ -75,25 +77,98 @@ class ContainerSpecTest {
 
         String root = appRoot().toString();
         List<String> expected = List.of(
-                "docker", "run", "-d",
+                "docker", "run", "-d", "--init",
                 "--name", "hh-app-app-1",
                 "--label", "hh.app.managed=true",
                 "--label", "hh.app.id=app-1",
                 "--label", "hh.app.user=user-1",
+                "--label", "hh.app.kind=app",
                 "-p", "127.0.0.1:20001:5173",
                 "-v", root + ":/app",
                 "-v", "hh-app-app-1-modules:/app/node_modules",
                 "-e", "VITE_HMR_PORT=20001",
+                "-e", "HH_PREVIEW_HMR=on",
                 "-e", "APP_PORT=5173",
                 "-e", "HH_EGRESS_MODE=public",
                 "--memory", "2048m",
                 "--cpus", "2",
-                "--pids-limit", "256",
+                "--pids-limit", "1024",
                 "--cap-add=NET_ADMIN",
                 "hh-coder-app-runtime:local");
 
         assertThat(spec.toDockerRunArgs()).containsExactlyElementsOf(expected);
         assertThat(spec.toDockerArgs()).containsExactlyElementsOf(expected.subList(1, expected.size()));
+    }
+
+    @Test
+    void disabledHmrBlanksClientPortAndInjectsOffFlag() {
+        ContainerSpec spec = baseBuilder()
+                .hmrPort(20001)
+                .hmrEnabled(false)
+                .build();
+
+        List<String> args = spec.toDockerArgs();
+
+        assertThat(args).containsSubsequence("-e", "VITE_HMR_PORT=", "-e", "HH_PREVIEW_HMR=off");
+        assertThat(args).doesNotContain("VITE_HMR_PORT=20001", "HH_PREVIEW_HMR=on");
+    }
+
+    @Test
+    void kindLabelDefaultsToAppAndFollowsManagedLabelsBeforePortMapping() {
+        List<String> args = baseBuilder().build().toDockerArgs();
+
+        assertThat(args.subList(0, 15)).containsExactly(
+                "run", "-d", "--init",
+                "--name", "hh-app-app-1",
+                "--label", "hh.app.managed=true",
+                "--label", "hh.app.id=app-1",
+                "--label", "hh.app.user=user-1",
+                "--label", "hh.app.kind=app",
+                "-p", "127.0.0.1:20001:5173");
+        assertThat(args.stream().filter("--label"::equals).count()).isEqualTo(4L);
+        assertThat(args.indexOf("-p")).isEqualTo(args.indexOf("hh.app.kind=app") + 1);
+        assertThat(args).doesNotContain("hh.app.kind=template-preview");
+    }
+
+    @Test
+    void templatePreviewKindIsRenderedInManagedLabels() {
+        ContainerSpec spec = ContainerSpec.builder()
+                .containerName("hh-tpl-123456789")
+                .image("hh-coder-app-runtime:local")
+                .appId("123456789")
+                .userId("user-1")
+                .kind("template-preview")
+                .hostPort(20999)
+                .appRoot(tempDir.resolve("workspace").resolve("_template_previews")
+                        .resolve("123456789").resolve("output"))
+                .nodeModulesVolume("hh-tpl-123456789-modules")
+                .build();
+
+        List<String> args = spec.toDockerArgs();
+
+        assertThat(args).containsSubsequence(
+                "--label", "hh.app.managed=true",
+                "--label", "hh.app.id=123456789",
+                "--label", "hh.app.user=user-1",
+                "--label", "hh.app.kind=template-preview",
+                "-p", "127.0.0.1:20999:5173");
+        assertThat(args).containsSubsequence("-v", "hh-tpl-123456789-modules:/app/node_modules");
+        assertThat(args.indexOf("-p")).isEqualTo(args.indexOf("hh.app.kind=template-preview") + 1);
+    }
+
+    @Test
+    void invalidKindIsRejectedAndValidKindsAreAccepted() {
+        for (String invalid : new String[] {null, "", "   ", "App", "APP", "template_preview",
+                "1app", "-app", "app preview", "app.preview", "app/preview", "模板"}) {
+            assertThatThrownBy(() -> baseBuilder().kind(invalid).build().toDockerRunArgs())
+                    .as("kind=%s", invalid)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("容器类型非法");
+        }
+        for (String valid : new String[] {"app", "template-preview", "a", "a-b-c", "batch2"}) {
+            List<String> args = baseBuilder().kind(valid).build().toDockerRunArgs();
+            assertThat(args).as("kind=%s", valid).containsSubsequence("--label", "hh.app.kind=" + valid);
+        }
     }
 
     @Test
@@ -261,12 +336,15 @@ class ContainerSpecTest {
         spec.setHostPort(20010);
         spec.setAppRoot(appRoot());
         spec.setHmrPort(20011);
+        spec.setKind("template-preview");
         spec.setExtraEnv(new LinkedHashMap<>(Map.of("K", "V")));
         spec.setCapAdd(List.of("NET_ADMIN"));
 
         assertThat(spec.getContainerName()).isEqualTo("hh-app-x");
         assertThat(spec.getHostPort()).isEqualTo(20010);
         assertThat(spec.getHmrPort()).isEqualTo(20011);
+        assertThat(spec.getKind()).isEqualTo("template-preview");
+        assertThat(spec.toDockerArgs()).containsSubsequence("--label", "hh.app.kind=template-preview");
         assertThat(spec.toDockerArgs()).containsSubsequence("-e", "VITE_HMR_PORT=20011");
     }
 }

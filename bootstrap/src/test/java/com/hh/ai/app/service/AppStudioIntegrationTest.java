@@ -42,6 +42,7 @@ import com.hh.ai.app.support.AppSnapshotSupport;
 import com.hh.ai.app.support.TreeStats;
 import com.hh.ai.chat.controller.request.ChatRoomCreateRequest;
 import com.hh.ai.chat.controller.request.ChatSendRequest;
+import com.hh.ai.chat.controller.vo.ChatMessageVO;
 import com.hh.ai.chat.controller.vo.ChatRoomVO;
 import com.hh.ai.chat.service.ChatRoomService;
 import com.hh.ai.config.WorkspaceProperties;
@@ -239,7 +240,10 @@ class AppStudioIntegrationTest {
                     userAId, userBId);
             jdbc.update("DELETE FROM t_app_preview WHERE room_id IN (SELECT id FROM t_chat_room WHERE owner_id IN (?, ?))",
                     userAId, userBId);
+            jdbc.update("DELETE FROM t_app_template WHERE user_id IN (?, ?)", userAId, userBId);
             jdbc.update("DELETE FROM t_chat_message WHERE room_id IN (SELECT id FROM t_chat_room WHERE owner_id IN (?, ?))",
+                    userAId, userBId);
+            jdbc.update("DELETE FROM t_app_conversation WHERE room_id IN (SELECT id FROM t_chat_room WHERE owner_id IN (?, ?))",
                     userAId, userBId);
             jdbc.update("DELETE FROM t_chat_room WHERE owner_id IN (?, ?)", userAId, userBId);
             jdbc.update("DELETE FROM t_agent WHERE user_id IN (?, ?)", userAId, userBId);
@@ -252,6 +256,8 @@ class AppStudioIntegrationTest {
         deleteRecursivelyWithRetry(workspaceProperties.basePath().resolve(userBId));
         deleteRecursivelyWithRetry(appProperties.snapshotRoot(workspaceProperties.basePath()).resolve(userAId));
         deleteRecursivelyWithRetry(appProperties.snapshotRoot(workspaceProperties.basePath()).resolve(userBId));
+        deleteRecursivelyWithRetry(workspaceProperties.basePath().resolve("_app_templates").resolve(userAId));
+        deleteRecursivelyWithRetry(workspaceProperties.basePath().resolve("_app_templates").resolve(userBId));
     }
 
     // ==================================================================
@@ -281,14 +287,26 @@ class AppStudioIntegrationTest {
         v0Id = created.getVersionId();
 
         // --- room row: APP room with template + active version pointer ---
-        Map<String, Object> room = one("SELECT id, owner_id, title, room_type, app_template, active_version_id, deleted "
-                + "FROM t_chat_room WHERE id = ?", appId);
+        Map<String, Object> room = one("SELECT id, owner_id, title, room_type, app_template, active_version_id, "
+                + "current_conversation_id, deleted FROM t_chat_room WHERE id = ?", appId);
         assertThat(room.get("owner_id")).isEqualTo(userAId);
         assertThat(room.get("title")).isEqualTo("集成测试待办");
         assertThat(room.get("room_type")).isEqualTo(AppConstants.ROOM_TYPE_APP);
         assertThat(room.get("app_template")).isEqualTo("vite-react-ts");
         assertThat(room.get("active_version_id")).isEqualTo(v0Id);
+        assertThat(room.get("current_conversation_id"))
+                .as("new room points at its default build conversation (appId)")
+                .isEqualTo(appId);
         assertThat(number(room, "deleted")).isZero();
+
+        // --- t_app_conversation: default conversation row created with the room ---
+        Map<String, Object> defaultConversation = one(
+                "SELECT id, room_id, user_id, seq_no FROM t_app_conversation WHERE room_id = ?", appId);
+        assertThat(defaultConversation.get("id")).isEqualTo(appId);
+        assertThat(defaultConversation.get("room_id")).isEqualTo(appId);
+        assertThat(defaultConversation.get("user_id")).isEqualTo(userAId);
+        assertThat(number(defaultConversation, "seq_no")).isZero();
+        assertThat(count("SELECT count(*) FROM t_app_conversation WHERE room_id = ?", appId)).isEqualTo(1);
 
         // --- t_app_version: immutable v0 snapshot of the starter ---
         Map<String, Object> versionRow = one("SELECT id, version_no, parent_version_id, run_id, summary, snapshot_path, "
@@ -333,7 +351,13 @@ class AppStudioIntegrationTest {
         assertThat(created.getPreview().getPort()).isEqualTo(previewPort);
 
         assertThat(count("SELECT count(*) FROM t_app_run WHERE room_id = ?", appId)).isZero();
-        assertThat(count("SELECT count(*) FROM t_chat_message WHERE room_id = ?", appId)).isZero();
+        // name-only creation writes the builder greeting into the default conversation
+        assertThat(count("SELECT count(*) FROM t_chat_message WHERE room_id = ?", appId)).isEqualTo(1);
+        Map<String, Object> greetingRow = one(
+                "SELECT sender_type, content, conversation_id FROM t_chat_message WHERE room_id = ?", appId);
+        assertThat(greetingRow.get("sender_type")).isEqualTo(AppConstants.SENDER_AGENT);
+        assertThat(greetingRow.get("content")).isEqualTo(AppConstants.GREETING_MESSAGE);
+        assertThat(greetingRow.get("conversation_id")).isEqualTo(appId);
 
         // --- workspace starter copy: output contains the template, never node_modules ---
         Path appRoot = workspaceProperties.roomPath(userAId, appId).resolve("output");
@@ -386,6 +410,7 @@ class AppStudioIntegrationTest {
         assertThat(detail.getTemplate()).isEqualTo("vite-react-ts");
         assertThat(detail.getActiveVersionId()).isEqualTo(v0Id);
         assertThat(detail.getActiveVersionNo()).isZero();
+        assertThat(detail.getCurrentConversationId()).isEqualTo(appId);
         assertThat(detail.isDefaultModelReady()).isTrue();
         assertThat(detail.getCurrentRun()).isNull();
         assertThat(detail.getLatestRun()).isNull();
@@ -405,7 +430,12 @@ class AppStudioIntegrationTest {
         assertThat(summary.getPreviewUrl()).isEqualTo("http://127.0.0.1:" + previewPort);
         assertThat(summary.getLatestRunStatus()).isNull();
 
-        assertThat(appService.listMessages(appId)).isEmpty();
+        List<ChatMessageVO> messages = appService.listMessages(appId);
+        assertThat(messages).singleElement().satisfies(vo -> {
+            assertThat(vo.getSenderType()).isEqualTo(AppConstants.SENDER_AGENT);
+            assertThat(vo.getContent()).isEqualTo(AppConstants.GREETING_MESSAGE);
+            assertThat(vo.getConversationId()).isEqualTo(appId);
+        });
 
         List<AppVersionVO> versions = versionService.listVersions(appService.requireOwnedApp(appId));
         assertThat(versions).singleElement().satisfies(vo -> {
@@ -490,6 +520,7 @@ class AppStudioIntegrationTest {
         String[] forbiddenGets = {
                 "/apps/" + appId,
                 "/apps/" + appId + "/messages",
+                "/apps/" + appId + "/conversations",
                 "/apps/" + appId + "/versions",
                 "/apps/" + appId + "/files",
                 "/apps/" + appId + "/file?path=src%2FApp.tsx",
@@ -502,11 +533,18 @@ class AppStudioIntegrationTest {
         }
         assertForbidden(post("/apps/" + appId + "/runs", tokenB, "{\"prompt\":\"越权构建\"}"), "POST runs");
         assertForbidden(post("/apps/" + appId + "/versions/" + v0Id + "/activate", tokenB, null), "POST activate");
+        assertForbidden(post("/apps/" + appId + "/conversations", tokenB, null), "POST conversations");
+        assertForbidden(post("/apps/" + appId + "/conversations/" + appId + "/activate", tokenB, null),
+                "POST activate conversation");
         assertForbidden(post("/apps/" + appId + "/notes", tokenB, "{\"path\":\"src/App.tsx\",\"note\":\"x\"}"), "POST notes");
         assertThat(count("SELECT count(*) FROM t_app_run WHERE room_id = ?", appId)).isZero();
-        assertThat(count("SELECT count(*) FROM t_chat_message WHERE room_id = ?", appId)).isZero();
+        // only the creation greeting exists: user B read/wrote nothing
+        assertThat(count("SELECT count(*) FROM t_chat_message WHERE room_id = ?", appId)).isEqualTo(1);
+        assertThat(count("SELECT count(*) FROM t_app_conversation WHERE room_id = ?", appId)).isEqualTo(1);
         assertThat(one("SELECT active_version_id FROM t_chat_room WHERE id = ?", appId).get("active_version_id"))
                 .isEqualTo(v0Id);
+        assertThat(one("SELECT current_conversation_id FROM t_chat_room WHERE id = ?", appId)
+                .get("current_conversation_id")).isEqualTo(appId);
 
         // --- HTTP: user B's own app list is empty; user A still sees exactly app A ---
         JsonNode listB = json(get("/apps", tokenB));
@@ -520,6 +558,7 @@ class AppStudioIntegrationTest {
         assertThat(data.path("name").asText()).isEqualTo("集成测试待办");
         assertThat(data.path("activeVersionId").asText()).isEqualTo(v0Id);
         assertThat(data.path("activeVersionNo").asInt()).isZero();
+        assertThat(data.path("currentConversationId").asText()).isEqualTo(appId);
         assertThat(data.path("defaultModelReady").asBoolean()).isTrue();
         assertThat(data.path("currentRun").isNull()).isTrue();
         assertThat(data.path("latestRun").isNull()).isTrue();
@@ -622,7 +661,8 @@ class AppStudioIntegrationTest {
         Map<String, Object> builderRow = one("SELECT name, sys_prompt FROM t_agent WHERE id = ?", builderAgentId);
         assertThat(builderRow.get("name")).isEqualTo(AppConstants.BUILDER_AGENT_NAME);
         assertThat(builderRow.get("sys_prompt")).isEqualTo(builderAgentService.builderPrompt());
-        assertThat(count("SELECT count(*) FROM t_chat_message WHERE room_id = ?", appId)).isZero();
+        // legacy chat calls never touched the app room's greeting message
+        assertThat(count("SELECT count(*) FROM t_chat_message WHERE room_id = ?", appId)).isEqualTo(1);
     }
 
     // ==================================================================
@@ -714,7 +754,7 @@ class AppStudioIntegrationTest {
         afterNote.path("data").forEach(node -> namesAfterNote.add(node.path("name").asText()));
         assertThat(namesAfterNote).doesNotContain(".app-notes.json");
 
-        // version list + empty messages/runs over HTTP
+        // version list + greeting-only messages/runs over HTTP
         JsonNode versions = json(get("/apps/" + appId + "/versions", tokenA));
         assertThat(versions.path("code").asText()).isEqualTo("0");
         assertThat(versions.path("data")).hasSize(1);
@@ -724,9 +764,72 @@ class AppStudioIntegrationTest {
         assertThat(versions.path("data").get(0).path("treeHash").asText()).isEqualTo(v0TreeHash);
 
         JsonNode messages = json(get("/apps/" + appId + "/messages", tokenA));
-        assertThat(messages.path("data")).isEmpty();
+        assertThat(messages.path("code").asText()).isEqualTo("0");
+        assertThat(messages.path("data")).hasSize(1);
+        assertThat(messages.path("data").get(0).path("senderType").asText()).isEqualTo(AppConstants.SENDER_AGENT);
+        assertThat(messages.path("data").get(0).path("content").asText()).isEqualTo(AppConstants.GREETING_MESSAGE);
+        assertThat(messages.path("data").get(0).path("conversationId").asText()).isEqualTo(appId);
         JsonNode runs = json(get("/apps/" + appId + "/runs", tokenA));
         assertThat(runs.path("data")).isEmpty();
+
+        // --- build conversations over HTTP: list -> create -> message isolation -> switch back ---
+        JsonNode conversations = json(get("/apps/" + appId + "/conversations", tokenA));
+        assertThat(conversations.path("code").asText()).isEqualTo("0");
+        assertThat(conversations.path("data")).hasSize(1);
+        JsonNode initialConversation = conversations.path("data").get(0);
+        assertThat(initialConversation.path("id").asText()).isEqualTo(appId);
+        assertThat(initialConversation.path("seqNo").asInt()).isZero();
+        assertThat(initialConversation.path("current").asBoolean()).isTrue();
+        assertThat(initialConversation.path("messageCount").asInt()).isEqualTo(1);
+        assertThat(initialConversation.path("title").asText()).isEqualTo("初始会话");
+
+        JsonNode createdConversations = json(post("/apps/" + appId + "/conversations", tokenA, null));
+        assertThat(createdConversations.path("code").asText()).isEqualTo("0");
+        assertThat(createdConversations.path("data")).hasSize(2);
+        assertThat(createdConversations.path("data").get(0).path("id").asText()).isEqualTo(appId);
+        assertThat(createdConversations.path("data").get(0).path("current").asBoolean()).isFalse();
+        JsonNode createdConversation = createdConversations.path("data").get(1);
+        assertThat(createdConversation.path("id").asText()).isEqualTo(appId + "-c1");
+        assertThat(createdConversation.path("seqNo").asInt()).isEqualTo(1);
+        assertThat(createdConversation.path("current").asBoolean()).isTrue();
+        assertThat(createdConversation.path("title").asText()).isEqualTo("新会话 1");
+        assertThat(createdConversation.path("messageCount").asInt()).isZero();
+        assertThat(one("SELECT current_conversation_id FROM t_chat_room WHERE id = ?", appId)
+                .get("current_conversation_id")).isEqualTo(appId + "-c1");
+        assertThat(count("SELECT count(*) FROM t_app_conversation WHERE room_id = ?", appId)).isEqualTo(2);
+
+        // the new conversation starts with an empty message panel; its messages stay isolated
+        JsonNode newMessages = json(get("/apps/" + appId + "/messages", tokenA));
+        assertThat(newMessages.path("data")).isEmpty();
+        String newConversationMessageId = "itbt-msg-c1-" + suffix;
+        jdbc.update("INSERT INTO t_chat_message (id, room_id, sender_type, sender_id, content, conversation_id, create_time) "
+                        + "VALUES (?, ?, 'USER', ?, ?, ?, CURRENT_TIMESTAMP)",
+                newConversationMessageId, appId, userAId, "新会话里的需求", appId + "-c1");
+        JsonNode c1Messages = json(get("/apps/" + appId + "/messages", tokenA));
+        assertThat(c1Messages.path("data")).hasSize(1);
+        assertThat(c1Messages.path("data").get(0).path("content").asText()).isEqualTo("新会话里的需求");
+        assertThat(c1Messages.path("data").get(0).path("conversationId").asText()).isEqualTo(appId + "-c1");
+        JsonNode afterC1Message = json(get("/apps/" + appId + "/conversations", tokenA));
+        assertThat(afterC1Message.path("data").get(1).path("title").asText()).isEqualTo("新会话里的需求");
+        assertThat(afterC1Message.path("data").get(1).path("messageCount").asInt()).isEqualTo(1);
+
+        // switching back to the default conversation restores only its own history
+        JsonNode activated = json(post("/apps/" + appId + "/conversations/" + appId + "/activate", tokenA, null));
+        assertThat(activated.path("code").asText()).isEqualTo("0");
+        assertThat(activated.path("data")).hasSize(2);
+        assertThat(activated.path("data").get(0).path("current").asBoolean()).isTrue();
+        assertThat(activated.path("data").get(1).path("current").asBoolean()).isFalse();
+        assertThat(one("SELECT current_conversation_id FROM t_chat_room WHERE id = ?", appId)
+                .get("current_conversation_id")).isEqualTo(appId);
+        JsonNode messagesBack = json(get("/apps/" + appId + "/messages", tokenA));
+        assertThat(messagesBack.path("data")).hasSize(1);
+        assertThat(messagesBack.path("data").get(0).path("content").asText()).isEqualTo(AppConstants.GREETING_MESSAGE);
+        assertThat(messagesBack.path("data").get(0).path("conversationId").asText()).isEqualTo(appId);
+
+        // unknown conversation -> A020015
+        JsonNode unknownConversation = json(post("/apps/" + appId + "/conversations/does-not-exist/activate", tokenA, null));
+        assertThat(unknownConversation.path("code").asText()).isEqualTo(AppErrorCode.APP_CONVERSATION_NOT_FOUND.code());
+        assertThat(unknownConversation.path("message").asText()).isEqualTo("会话不存在");
 
         // invalid run submission is rejected before touching the run table
         JsonNode badRun = json(post("/apps/" + appId + "/runs", tokenA, "{\"prompt\":\"   \"}"));

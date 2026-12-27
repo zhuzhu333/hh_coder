@@ -35,7 +35,8 @@ import java.util.regex.Pattern;
  *
  * <p>约定：</p>
  * <ul>
- *   <li>容器名 {@code hh-app-{appId}}，label {@code hh.app.managed=true}、{@code hh.app.id}、{@code hh.app.user}；</li>
+ *   <li>容器名 {@code hh-app-{appId}}（模板预览为 {@code hh-tpl-{templateId}}），label
+ *       {@code hh.app.managed=true}、{@code hh.app.id}、{@code hh.app.user}、{@code hh.app.kind}；</li>
  *   <li>仅绑定应用根到 {@code /app}，{@code node_modules} 使用命名卷挂载到 {@code /app/node_modules}；</li>
  *   <li>预览端口仅绑定 {@code 127.0.0.1:{hostPort}:{containerPort}}；</li>
  *   <li>资源限制 {@code --memory}、{@code --cpus}、{@code --pids-limit}；</li>
@@ -55,11 +56,21 @@ public class ContainerSpec {
     /** 运行时镜像，如 {@code hh-coder-app-runtime:local}。 */
     private String image;
 
-    /** 应用 ID（写入 label）。 */
+    /**
+     * 受管资源 ID（写入 {@code hh.app.id} label）：应用预览为 {@code appId}，
+     * 模板预览为 {@code templateId}（不改字段名以最小化对既有测试的影响）。
+     */
     private String appId;
 
     /** 所属用户 ID（写入 label）。 */
     private String userId;
+
+    /**
+     * 受管资源类型（写入 {@code hh.app.kind} label）：应用为 {@code app}，
+     * 模板预览为 {@code template-preview}。
+     */
+    @Builder.Default
+    private String kind = "app";
 
     /** 宿主预览端口（绑定 127.0.0.1）。 */
     private Integer hostPort;
@@ -82,12 +93,20 @@ public class ContainerSpec {
     @Builder.Default
     private double cpuCount = 2.0;
 
-    /** 进程数限制，默认 256。 */
+    /** 进程数限制（含线程），默认 1024。 */
     @Builder.Default
-    private int pidsLimit = 256;
+    private int pidsLimit = 1024;
 
     /** Vite HMR 客户端端口；为空或非正数时使用宿主端口。 */
     private Integer hmrPort;
+
+    /**
+     * 是否启用 Vite HMR，默认开启（本地端口模式）。公网预览模式关闭时，
+     * {@code VITE_HMR_PORT} 置空以避免浏览器连接宿主端口，并向应用注入
+     * {@code HH_PREVIEW_HMR=off} 供 starter 的 vite.config.ts 关闭 HMR。
+     */
+    @Builder.Default
+    private boolean hmrEnabled = true;
 
     /** 出网模式，默认 public。 */
     @Builder.Default
@@ -105,6 +124,7 @@ public class ContainerSpec {
     private static final String DEFAULT_EGRESS_MODE = "public";
     private static final String NET_ADMIN = "NET_ADMIN";
     private static final Pattern CONTAINER_NAME_PATTERN = Pattern.compile("[a-zA-Z0-9][a-zA-Z0-9_.-]*");
+    private static final Pattern KIND_PATTERN = Pattern.compile("[a-z][a-z0-9-]*");
     private static final Pattern ENV_KEY_PATTERN = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
     /**
@@ -143,6 +163,9 @@ public class ContainerSpec {
         List<String> args = new ArrayList<>();
         args.add("run");
         args.add("-d");
+        // Run a tiny init (tini) as PID 1 so orphaned tool children (Chromium/crashpad/
+        // esbuild) are reaped instead of becoming zombies that consume the pids cgroup.
+        args.add("--init");
         args.add("--name");
         args.add(containerName);
         args.add("--label");
@@ -151,6 +174,8 @@ public class ContainerSpec {
         args.add("hh.app.id=" + appId);
         args.add("--label");
         args.add("hh.app.user=" + userId);
+        args.add("--label");
+        args.add("hh.app.kind=" + kind);
         args.add("-p");
         args.add("127.0.0.1:" + hostPort + ":" + containerPort);
         args.add("-v");
@@ -160,7 +185,9 @@ public class ContainerSpec {
             args.add(nodeModulesVolume.trim() + ":/app/node_modules");
         }
         args.add("-e");
-        args.add("VITE_HMR_PORT=" + effectiveHmrPort);
+        args.add("VITE_HMR_PORT=" + (hmrEnabled ? effectiveHmrPort : ""));
+        args.add("-e");
+        args.add("HH_PREVIEW_HMR=" + (hmrEnabled ? "on" : "off"));
         args.add("-e");
         args.add("APP_PORT=" + containerPort);
         args.add("-e");
@@ -211,6 +238,9 @@ public class ContainerSpec {
         }
         if (isBlank(userId)) {
             throw new IllegalArgumentException("用户 ID 不能为空");
+        }
+        if (isBlank(kind) || !KIND_PATTERN.matcher(kind).matches()) {
+            throw new IllegalArgumentException("容器类型非法");
         }
         if (appRoot == null) {
             throw new IllegalArgumentException("应用目录不能为空");

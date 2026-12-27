@@ -63,7 +63,7 @@ function App() {
         <section className="hero">
           <span className="eyebrow">
             <span className="eyebrow-dot" aria-hidden="true" />
-            Vite · React 18 · TypeScript
+            灵感即应用 · 写下就能创建
           </span>
           <h1>
             你的想法，
@@ -71,12 +71,12 @@ function App() {
             <span className="hero-em">从一句话开始。</span>
           </h1>
           <p className="lede">
-            这是 HH Coder 应用工坊的通用 starter：一个已就绪、可修改、可预览的 React
-            应用起点。在构建面板里用自然语言描述你想做的产品，构建师会基于它写出真实代码，并通过校验后刷新预览。
+            直接写出你的灵感，应用构建师就会把它变成可运行、可交互的应用。不用懂代码，也不用挑选技术；
+            后续还能继续用自然语言陪你修改。
           </p>
         </section>
 
-        <section className="grid" aria-label="Starter 工作区">
+        <section className="grid" aria-label="灵感工作区">
           <IdeaStudio
             draft={draft}
             notice={notice}
@@ -94,12 +94,11 @@ function App() {
 
         <footer className="page-footer">
           <span>
-            想自己动手？编辑 <code>src/App.tsx</code> 与 <code>src/index.css</code>
-            ，保存后预览会自动更新。
+            把灵感写进左侧对话框，应用构建师会为你实现；每次成功修改都会保存为新版本，可随时切换或回退。
           </span>
           <span className="footer-meta">
-            <span className="footer-pill">npm run build</span>
-            构建校验
+            <span className="footer-pill">写下灵感</span>
+            即刻创建
           </span>
         </footer>
       </main>

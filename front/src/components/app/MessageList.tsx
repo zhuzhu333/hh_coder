@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { CheckCircle2, Loader2, XCircle } from 'lucide-react';
-import type { ChatMessageVO } from '@/api/app';
+import { appAttachmentUrl, type ChatMessageVO } from '@/api/app';
 import { formatClockTime, formatDuration } from '@/lib/format';
 import { toolLabel, type ToolCallState } from '@/lib/app-events';
 import { toolCallsForMessage } from '@/lib/messages';
@@ -21,6 +21,8 @@ interface MessageListProps {
   messages: ChatMessageVO[];
   liveBubble: LiveAgentBubble | null;
   emptyHint?: string;
+  /** App id used to build authenticated attachment preview URLs. */
+  appId?: string;
 }
 
 export function ToolCallCard({ call }: { call: ToolCallState }) {
@@ -29,13 +31,16 @@ export function ToolCallCard({ call }: { call: ToolCallState }) {
   const detail = running
     ? call.summary || '执行中…'
     : call.resultSummary || call.summary || (failed ? '执行失败' : '已完成');
+  const label = toolLabel(call.tool);
+  const cardTitle = detail ? `${label}：${detail}` : label;
   return (
     <div
       className={`tool-card${failed ? ' tool-card-error' : ''}${running ? ' tool-card-running' : ''}`}
       data-testid="tool-call"
       data-tool={call.tool}
       data-status={call.status}
-      title={call.summary ?? toolLabel(call.tool)}
+      tabIndex={0}
+      title={cardTitle}
     >
       <span className="tool-card-icon" aria-hidden="true">
         {running ? (
@@ -47,7 +52,7 @@ export function ToolCallCard({ call }: { call: ToolCallState }) {
         )}
       </span>
       <span className="tool-card-main">
-        <span className="tool-card-name">{toolLabel(call.tool)}</span>
+        <span className="tool-card-name">{label}</span>
         <span className="tool-card-detail">{detail}</span>
       </span>
       {call.durationMs !== null ? <span className="tool-card-duration">{formatDuration(call.durationMs)}</span> : null}
@@ -63,7 +68,13 @@ function AgentAvatar() {
   );
 }
 
-function UserMessage({ message }: { message: ChatMessageVO }) {
+function UserMessage({ message, appId }: { message: ChatMessageVO; appId?: string }) {
+  const attachments = Array.isArray(message.attachments) ? message.attachments : [];
+  const skills = Array.isArray(message.capabilities?.skills) ? message.capabilities.skills : [];
+  const mcpConfigs = Array.isArray(message.capabilities?.mcpConfigs) ? message.capabilities.mcpConfigs : [];
+  const hasCapabilities = skills.length > 0 || mcpConfigs.length > 0;
+  const content = message.content ?? '';
+  const hasAttachments = attachments.length > 0;
   return (
     <div className="msg msg-user" data-testid="message-user" data-run-id={message.runId ?? undefined}>
       <div className="msg-body">
@@ -71,7 +82,57 @@ function UserMessage({ message }: { message: ChatMessageVO }) {
           <span className="msg-role">你</span>
           {message.createTime ? <span className="msg-time">{formatClockTime(message.createTime)}</span> : null}
         </div>
-        <div className="msg-bubble msg-bubble-user">{message.content ?? ''}</div>
+        {hasAttachments ? (
+          <div className="msg-attachments" data-testid="message-attachments">
+            {attachments.map((attachment) => (
+              <a
+                key={attachment.id}
+                className="msg-attachment"
+                href={appAttachmentUrl(appId ?? '', attachment.id)}
+                target="_blank"
+                rel="noopener noreferrer"
+                referrerPolicy="no-referrer"
+                title={attachment.fileName}
+              >
+                <img
+                  data-testid="message-attachment"
+                  src={appAttachmentUrl(appId ?? '', attachment.id)}
+                  alt={attachment.fileName}
+                  referrerPolicy="no-referrer"
+                />
+              </a>
+            ))}
+          </div>
+        ) : null}
+        {hasCapabilities ? (
+          <div className="msg-capabilities" data-testid="message-capabilities">
+            {skills.map((item) => (
+              <span
+                key={`skill-${item.id}`}
+                className="msg-capability-chip"
+                data-testid="message-capability-chip"
+                data-kind="skill"
+                title={`Skill · ${item.name}`}
+              >
+                Skill · {item.name}
+              </span>
+            ))}
+            {mcpConfigs.map((item) => (
+              <span
+                key={`mcp-${item.id}`}
+                className="msg-capability-chip"
+                data-testid="message-capability-chip"
+                data-kind="mcp"
+                title={`MCP · ${item.name}`}
+              >
+                MCP · {item.name}
+              </span>
+            ))}
+          </div>
+        ) : null}
+        {content.trim() || (!hasAttachments && !hasCapabilities) ? (
+          <div className="msg-bubble msg-bubble-user">{content}</div>
+        ) : null}
       </div>
       <span className="msg-avatar msg-avatar-user" aria-hidden="true">
         {(message.senderName ?? '我').trim().charAt(0).toUpperCase() || '我'}
@@ -147,7 +208,7 @@ function LiveAgentMessage({ bubble }: { bubble: LiveAgentBubble }) {
  * bubbles, persisted tool-call summaries and the live streaming bubble for the
  * active run.
  */
-export function MessageList({ messages, liveBubble, emptyHint }: MessageListProps) {
+export function MessageList({ messages, liveBubble, emptyHint, appId }: MessageListProps) {
   const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -161,7 +222,7 @@ export function MessageList({ messages, liveBubble, emptyHint }: MessageListProp
   return (
     <div className="messages" data-testid="messages-panel" ref={listRef} aria-label="构建对话">
       {messages.length === 0 && !liveBubble ? (
-        <div className="messages-empty">
+        <div className="messages-empty" data-testid="messages-empty">
           <span className="messages-empty-mark" aria-hidden="true">
             构
           </span>
@@ -173,7 +234,7 @@ export function MessageList({ messages, liveBubble, emptyHint }: MessageListProp
       ) : null}
       {messages.map((message) => {
         if (message.senderType === 'USER') {
-          return <UserMessage key={message.id} message={message} />;
+          return <UserMessage key={message.id} message={message} appId={appId} />;
         }
         if (message.senderType === 'AGENT') {
           return <AgentMessage key={message.id} message={message} />;

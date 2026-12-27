@@ -1,4 +1,4 @@
-import type { ChatMessageVO } from '@/api/app';
+import type { AppAttachmentVO, AppCapabilitySnapshot, ChatMessageVO } from '@/api/app';
 import { parseToolEvents, type ToolCallState } from './app-events';
 
 export { parseToolEvents };
@@ -7,6 +7,10 @@ export interface OptimisticUserMessage {
   runId: string | null;
   prompt: string;
   createdAt: string;
+  /** Images sent with this run (shown immediately in the optimistic bubble). */
+  attachments?: AppAttachmentVO[] | null;
+  /** Skill / MCP mounts applied to this run. */
+  capabilities?: AppCapabilitySnapshot | null;
 }
 
 /**
@@ -41,6 +45,8 @@ export function mergeAppMessages(
     content: optimistic.prompt,
     runId: optimistic.runId,
     createTime: optimistic.createdAt,
+    attachments: optimistic.attachments ?? null,
+    capabilities: optimistic.capabilities ?? null,
   };
   return [...server, optimisticMessage];
 }

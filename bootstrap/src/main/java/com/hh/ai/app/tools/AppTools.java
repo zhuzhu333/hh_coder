@@ -23,16 +23,23 @@ import com.hh.ai.app.controller.vo.AppPreviewVO;
 import com.hh.ai.app.enums.AppEventType;
 import com.hh.ai.app.model.BuildResult;
 import com.hh.ai.app.model.ConsoleResult;
+import com.hh.ai.app.model.ScreenshotCapture;
 import com.hh.ai.app.service.AppEventService;
 import com.hh.ai.app.service.AppPreviewService;
 import com.hh.ai.app.service.AppVerificationService;
 import com.hh.ai.app.util.AppSanitizer;
 import com.hh.ai.chat.dao.entity.ChatRoomDO;
+import io.agentscope.core.message.Base64Source;
+import io.agentscope.core.message.ImageBlock;
+import io.agentscope.core.message.TextBlock;
+import io.agentscope.core.message.ToolResultBlock;
+import io.agentscope.core.message.ToolResultState;
 import io.agentscope.core.tool.Tool;
 import io.agentscope.core.tool.ToolParam;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,6 +69,7 @@ public class AppTools {
     private final AppVerificationService verificationService;
     private final AppEventService eventService;
     private final AppProperties properties;
+    private final boolean imageInputEnabled;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final AtomicInteger verifyFailures = new AtomicInteger();
     private final AtomicInteger verifyAttempts = new AtomicInteger();
@@ -73,9 +81,10 @@ public class AppTools {
                     String agentName,
                     ChatRoomDO room,
                     AppPreviewService previewService,
-                    AppVerificationService verificationService,
-                    AppEventService eventService,
-                    AppProperties properties) {
+                     AppVerificationService verificationService,
+                     AppEventService eventService,
+                     AppProperties properties,
+                     boolean imageInputEnabled) {
         this.appId = appId;
         this.runId = runId;
         this.userId = userId;
@@ -86,6 +95,7 @@ public class AppTools {
         this.verificationService = verificationService;
         this.eventService = eventService;
         this.properties = properties;
+        this.imageInputEnabled = imageInputEnabled;
     }
 
     @Tool(name = "app_verify",
@@ -192,26 +202,54 @@ public class AppTools {
     }
 
     @Tool(name = "app_screenshot",
-            description = "对当前应用预览页面截图（desktop 或 mobile），返回截图产物相对路径。")
-    public String appScreenshot(
+            description = "对当前应用预览页面截图（desktop 或 mobile），返回截图产物相对路径；"
+                    + "当默认模型支持图片输入时，工具结果会直接附带 PNG 截图图片，用于核对首屏布局、留白与字体观感。")
+    public ToolResultBlock appScreenshot(
             @ToolParam(name = "device",
                     description = "截图设备：desktop（默认）或 mobile",
                     required = false) String device) {
         String normalized = "mobile".equalsIgnoreCase(device) ? "mobile" : "desktop";
         Map<String, Object> result = new LinkedHashMap<>();
         try {
-            String path = previewService.screenshot(appId, userId, normalized);
+            ScreenshotCapture capture = previewService.captureScreenshot(appId, userId, normalized);
+            byte[] png = capture.bytes();
+            boolean imageIncluded = imageInputEnabled && png != null && png.length > 0
+                    && png.length <= Math.max(1, properties.getScreenshotImageMaxBytes());
             result.put("ok", true);
             result.put("device", normalized);
-            result.put("path", path);
-            result.put("summary", "截图成功：" + path);
+            result.put("path", capture.path());
+            result.put("imageIncluded", imageIncluded);
+            if (imageIncluded) {
+                result.put("summary", "截图成功，图片已随工具结果返回，请直接查看图片内容进行视觉确认：" + capture.path());
+                ImageBlock image = ImageBlock.builder()
+                        .source(Base64Source.builder()
+                                .mediaType("image/png")
+                                .data(Base64.getEncoder().encodeToString(png))
+                                .build())
+                        .build();
+                return ToolResultBlock.builder()
+                        .state(ToolResultState.SUCCESS)
+                        .output(List.of(TextBlock.builder().text(toJson(result)).build(), image))
+                        .build();
+            }
+            if (!imageInputEnabled) {
+                result.put("summary", "截图成功，但当前默认模型未开启“支持图片输入”，仅返回截图路径：" + capture.path());
+            } else {
+                result.put("summary", "截图成功，但图片过大未随结果返回（超过 "
+                        + properties.getScreenshotImageMaxBytes() + " 字节），仅返回截图路径：" + capture.path());
+            }
+            return ToolResultBlock.success(toJson(result));
         } catch (RuntimeException ex) {
             String message = AppSanitizer.oneLine(ex.getMessage() == null ? "截图失败" : ex.getMessage(), 240);
+            result.clear();
             result.put("ok", false);
             result.put("device", normalized);
             result.put("summary", "截图失败：" + message);
+            return ToolResultBlock.builder()
+                    .state(ToolResultState.ERROR)
+                    .output(TextBlock.builder().text(toJson(result)).build())
+                    .build();
         }
-        return toJson(result);
     }
 
     @Tool(name = "app_preview",

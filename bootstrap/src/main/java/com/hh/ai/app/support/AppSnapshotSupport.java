@@ -73,7 +73,8 @@ public class AppSnapshotSupport {
 
     /** 任意路径段命中即排除的目录/文件名。 */
     public static final Set<String> EXCLUDED_SEGMENTS = Set.of(
-            "node_modules", ".vite", "dist", ".git", "coverage", ".turbo", ".next", ".notes.json", ".DS_Store");
+            "node_modules", ".vite", "dist", ".git", "coverage", ".turbo", ".next", ".notes.json", ".DS_Store",
+            ".hh-screenshots");
 
     private static final int BLOCK_SIZE = 512;
     private static final int NAME_FIELD_LENGTH = 100;

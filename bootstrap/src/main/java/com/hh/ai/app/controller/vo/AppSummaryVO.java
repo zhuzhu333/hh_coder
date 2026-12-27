@@ -35,6 +35,9 @@ public class AppSummaryVO {
 
     private String template;
 
+    /** Display name of the template; for custom app templates. */
+    private String templateName;
+
     private String activeVersionId;
 
     private Integer activeVersionNo;

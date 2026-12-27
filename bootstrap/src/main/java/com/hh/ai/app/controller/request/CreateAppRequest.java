@@ -27,6 +27,9 @@ public class CreateAppRequest {
     /** Optional first requirement; when present the first run is submitted immediately. */
     private String prompt;
 
-    /** Optional template id; M1 only supports {@code vite-react-ts}. */
+    /** Optional built-in starter template id; M1 only supports {@code vite-react-ts}. */
     private String template;
+
+    /** Optional user-saved application template id; takes precedence over {@link #template}. */
+    private String templateId;
 }

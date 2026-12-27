@@ -197,6 +197,24 @@ async function runScreenshot({ url, output, width, height }) {
 
 const args = parseArgs(process.argv.slice(2))
 const outputPath = args.output ? resolve(args.output) : ''
+// Hard watchdog: the container wrapper (GNU timeout) is the ultimate guarantee, but a
+// script-level deadline lets us emit valid JSON and exit even if browser.close() hangs.
+const hardTimeoutMs = Number.parseInt(process.env.HH_HARD_TIMEOUT_MS || '', 10) || 100000
+const hardTimeout = setTimeout(() => {
+  process.stdout.write(
+    `${JSON.stringify({
+      ok: false,
+      path: outputPath,
+      width: args.width,
+      height: args.height,
+      url: args.url || '',
+      durationMs: hardTimeoutMs,
+      error: `hard timeout after ${hardTimeoutMs}ms`,
+    })}\n`,
+  )
+  process.exit(1)
+}, hardTimeoutMs)
+hardTimeout.unref()
 runScreenshot({ url: args.url, output: outputPath, width: args.width, height: args.height })
   .then((result) => {
     process.stdout.write(`${JSON.stringify(result)}\n`)

@@ -18,6 +18,7 @@ package com.hh.ai.app.config;
 
 import com.hh.ai.app.service.AppPreviewService;
 import com.hh.ai.app.service.AppRunCoordinator;
+import com.hh.ai.app.service.AppTemplatePreviewService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
@@ -35,6 +36,8 @@ import org.springframework.stereotype.Component;
  *       version, so an app can never stay stuck in RUNNING.</li>
  *   <li>Persisted preview rows are reconciled against real Docker container state and
  *       orphaned managed containers are removed.</li>
+ *   <li>Template preview rows/containers/workspaces are reconciled independently of the
+ *       application previews (never touches {@code hh-app-*} or user workspaces).</li>
  * </ol>
  */
 @Slf4j
@@ -45,6 +48,7 @@ public class AppRecoveryRunner implements ApplicationRunner, Ordered {
 
     private final AppRunCoordinator runCoordinator;
     private final AppPreviewService previewService;
+    private final AppTemplatePreviewService templatePreviewService;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -57,6 +61,11 @@ public class AppRecoveryRunner implements ApplicationRunner, Ordered {
             previewService.reconcileOnStartup();
         } catch (RuntimeException ex) {
             log.warn("App preview restart reconciliation failed", ex);
+        }
+        try {
+            templatePreviewService.reconcileOnStartup();
+        } catch (RuntimeException ex) {
+            log.warn("Template preview restart reconciliation failed", ex);
         }
     }
 

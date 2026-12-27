@@ -1,22 +1,22 @@
 const READY_ITEMS = [
-  { title: 'React 18 函数组件', detail: '组件拆分清晰，使用 useState 管理状态' },
-  { title: 'Vite 5 开发服务器', detail: '保存即热更新，HMR 走独立预览端口' },
-  { title: 'TypeScript 严格模式', detail: '构建前执行 tsc -b 类型检查' },
-  { title: 'localStorage 持久化示例', detail: '把想法存在本机，刷新后自动恢复' },
+  { title: '直接写下灵感', detail: '在对话框里描述你想做的产品，一句话就能开始' },
+  { title: '应用构建师全程实现', detail: '从界面到交互由构建师编写、自检并修正' },
+  { title: '预览实时可见', detail: '每次成功修改都会自动刷新右侧应用预览' },
+  { title: '版本自动留存', detail: '满意就继续，不满意可随时切换或回退到历史版本' },
 ] as const
 
 export function ReadyPanel() {
   return (
     <section className="card ready-card" aria-labelledby="ready-title">
       <div className="ready-head">
-        <span className="ready-kicker">Starter 就绪</span>
+        <span className="ready-kicker">灵感已就绪</span>
         <span className="ready-badge">
           <span className="ready-dot" aria-hidden="true" />
           运行中
         </span>
       </div>
-      <h2 id="ready-title">这个起点已经准备好</h2>
-      <p className="ready-sub">无需配置，直接开始构建；下面这些能力在预览里已经可用。</p>
+      <h2 id="ready-title">把灵感变成应用，从这里开始</h2>
+      <p className="ready-sub">不用懂代码，也不用挑选技术；下面这些能力已经为你准备好。</p>
       <ul className="ready-list">
         {READY_ITEMS.map((item) => (
           <li key={item.title} className="ready-item">
@@ -40,10 +40,10 @@ export function ReadyPanel() {
         ))}
       </ul>
       <p className="ready-foot">
-        <span className="mono-chip">Node 24</span>
-        <span>沙箱容器运行</span>
+        <span className="mono-chip">灵感即应用</span>
+        <span>写下即可创建</span>
         <span aria-hidden="true">·</span>
-        <span>独立预览端口</span>
+        <span>持续迭代</span>
       </p>
     </section>
   )

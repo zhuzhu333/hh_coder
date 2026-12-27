@@ -23,7 +23,12 @@ import com.hh.ai.app.concurrent.AppLockRegistry;
 import com.hh.ai.app.config.AppProperties;
 import com.hh.ai.app.controller.request.CreateAppRequest;
 import com.hh.ai.app.controller.request.SubmitRunRequest;
+import com.hh.ai.app.controller.request.UpdateAppRequest;
+import com.hh.ai.app.controller.request.UpdateConversationCapabilitiesRequest;
 import com.hh.ai.app.controller.vo.ActivateVersionVO;
+import com.hh.ai.app.controller.vo.AppAttachmentVO;
+import com.hh.ai.app.controller.vo.AppCapabilitySnapshot;
+import com.hh.ai.app.controller.vo.AppConversationVO;
 import com.hh.ai.app.controller.vo.AppDetailVO;
 import com.hh.ai.app.controller.vo.AppPreviewVO;
 import com.hh.ai.app.controller.vo.AppRunVO;
@@ -32,6 +37,7 @@ import com.hh.ai.app.controller.vo.CreateAppVO;
 import com.hh.ai.app.controller.vo.SubmitRunVO;
 import com.hh.ai.app.dao.entity.AppPreviewDO;
 import com.hh.ai.app.dao.entity.AppRunDO;
+import com.hh.ai.app.dao.entity.AppTemplateDO;
 import com.hh.ai.app.dao.entity.AppVersionDO;
 import com.hh.ai.app.dao.mapper.AppPreviewMapper;
 import com.hh.ai.app.dao.mapper.AppRunMapper;
@@ -45,6 +51,7 @@ import com.hh.ai.chat.dao.entity.ChatRoomDO;
 import com.hh.ai.chat.dao.mapper.ChatMessageMapper;
 import com.hh.ai.chat.dao.mapper.ChatRoomMapper;
 import com.hh.ai.config.WorkspaceProperties;
+import com.hh.ai.engine.AgentEngine;
 import com.hh.ai.framework.context.LoginUser;
 import com.hh.ai.framework.context.UserContext;
 import com.hh.ai.framework.exception.ClientException;
@@ -71,6 +78,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 /**
@@ -92,12 +100,17 @@ public class AppService {
     private final AppVersionMapper versionMapper;
     private final ModelConfigService modelConfigService;
     private final AppVersionService versionService;
+    private final AppTemplateService templateService;
     private final AppPreviewService previewService;
     private final AppBuilderAgentService builderAgentService;
     private final AppRunCoordinator runCoordinator;
     private final AppLockRegistry lockRegistry;
     private final WorkspaceProperties workspaceProperties;
     private final AppProperties properties;
+    private final AppConversationService conversationService;
+    private final AppCapabilityService capabilityService;
+    private final AppAttachmentService attachmentService;
+    private final AgentEngine agentEngine;
     private final PathMatchingResourcePatternResolver resourceResolver = new PathMatchingResourcePatternResolver();
 
     public AppService(ChatRoomMapper chatRoomMapper,
@@ -107,12 +120,17 @@ public class AppService {
                       AppVersionMapper versionMapper,
                       ModelConfigService modelConfigService,
                       AppVersionService versionService,
+                      AppTemplateService templateService,
                       AppPreviewService previewService,
                       AppBuilderAgentService builderAgentService,
                       AppRunCoordinator runCoordinator,
                       AppLockRegistry lockRegistry,
                       WorkspaceProperties workspaceProperties,
-                      AppProperties properties) {
+                      AppProperties properties,
+                      AppConversationService conversationService,
+                      AppCapabilityService capabilityService,
+                      AppAttachmentService attachmentService,
+                      AgentEngine agentEngine) {
         this.chatRoomMapper = chatRoomMapper;
         this.chatMessageMapper = chatMessageMapper;
         this.previewMapper = previewMapper;
@@ -120,12 +138,17 @@ public class AppService {
         this.versionMapper = versionMapper;
         this.modelConfigService = modelConfigService;
         this.versionService = versionService;
+        this.templateService = templateService;
         this.previewService = previewService;
         this.builderAgentService = builderAgentService;
         this.runCoordinator = runCoordinator;
         this.lockRegistry = lockRegistry;
         this.workspaceProperties = workspaceProperties;
         this.properties = properties;
+        this.conversationService = conversationService;
+        this.capabilityService = capabilityService;
+        this.attachmentService = attachmentService;
+        this.agentEngine = agentEngine;
     }
 
     // ------------------------------------------------------------------
@@ -155,11 +178,20 @@ public class AppService {
         if (defaultModel == null) {
             throw new ClientException(AppErrorCode.APP_DEFAULT_MODEL_MISSING);
         }
-        String template = request == null || !StringUtils.hasText(request.getTemplate())
-                ? properties.getTemplate()
-                : request.getTemplate().trim();
-        if (!properties.getTemplate().equals(template)) {
-            throw new ClientException("不支持的模板：" + template, AppErrorCode.APP_TEMPLATE_NOT_SUPPORTED);
+        AppTemplateDO customTemplate = null;
+        String template;
+        String templateName = null;
+        if (request != null && StringUtils.hasText(request.getTemplateId())) {
+            customTemplate = templateService.requireOwnedTemplate(request.getTemplateId());
+            template = customTemplate.getId();
+            templateName = customTemplate.getName();
+        } else {
+            template = request == null || !StringUtils.hasText(request.getTemplate())
+                    ? properties.getTemplate()
+                    : request.getTemplate().trim();
+            if (!properties.getTemplate().equals(template)) {
+                throw new ClientException("不支持的模板：" + template, AppErrorCode.APP_TEMPLATE_NOT_SUPPORTED);
+            }
         }
         String prompt = request == null || !StringUtils.hasText(request.getPrompt())
                 ? null
@@ -180,6 +212,8 @@ public class AppService {
                 .agentIds("[]")
                 .roomType(AppConstants.ROOM_TYPE_APP)
                 .appTemplate(template)
+                .appTemplateName(templateName)
+                .currentConversationId(appId)
                 .createTime(now)
                 .updateTime(now)
                 .deleted(0)
@@ -189,11 +223,31 @@ public class AppService {
         try {
             chatRoomMapper.insert(room);
             roomCreated = true;
-            copyStarter(template, appRoot);
-            AppVersionDO initialVersion = versionService.createInitialVersion(room, "初始模板：" + template);
+            // Every APP room owns at least its default build conversation (id = appId).
+            conversationService.createDefaultConversation(room);
+            if (customTemplate != null) {
+                templateService.restoreTemplateToAppRoot(customTemplate, appRoot);
+            } else {
+                copyStarter(template, appRoot);
+            }
+            AppVersionDO initialVersion = versionService.createInitialVersion(room,
+                    customTemplate != null ? "应用模板：" + templateName : "初始模板：" + template);
             room.setActiveVersionId(initialVersion.getId());
             room.setUpdateTime(new Date());
             chatRoomMapper.updateById(room);
+
+            if (prompt == null) {
+                // Entering without a requirement lands on the workbench first; the builder
+                // greets the user so the conversation panel is never empty.
+                chatMessageMapper.insert(ChatMessageDO.builder()
+                        .roomId(appId)
+                        .conversationId(appId)
+                        .senderType(AppConstants.SENDER_AGENT)
+                        .senderId(builder.getId())
+                        .content(AppConstants.GREETING_MESSAGE)
+                        .createTime(new Date())
+                        .build());
+            }
 
             AppPreviewVO preview;
             try {
@@ -218,6 +272,7 @@ public class AppService {
                     .appId(appId)
                     .name(name)
                     .template(template)
+                    .templateName(templateName)
                     .versionId(initialVersion.getId())
                     .versionNo(initialVersion.getVersionNo())
                     .runId(runId)
@@ -276,10 +331,11 @@ public class AppService {
                     .id(room.getId())
                     .name(room.getTitle())
                     .template(room.getAppTemplate())
+                    .templateName(room.getAppTemplateName())
                     .activeVersionId(room.getActiveVersionId())
                     .activeVersionNo(versionNoById.get(room.getActiveVersionId()))
                     .previewStatus(preview == null ? AppConstants.PREVIEW_STATUS_STOPPED : preview.getStatus())
-                    .previewUrl(preview == null ? null : preview.getPreviewUrl())
+                    .previewUrl(preview == null ? null : previewUrlForSummary(preview))
                     .latestRunStatus(latestRun == null ? null : latestRun.getStatus())
                     .createTime(room.getCreateTime())
                     .updateTime(room.getUpdateTime())
@@ -288,9 +344,48 @@ public class AppService {
         return result;
     }
 
+    /**
+     * 列表摘要同样按当前预览模式动态计算地址，避免旧记录残留本地/公网地址。
+     */
+    private String previewUrlForSummary(AppPreviewDO preview) {
+        if (preview.getHostPort() != null) {
+            return properties.previewUrl(preview.getRoomId(), preview.getHostPort());
+        }
+        return preview.getPreviewUrl();
+    }
+
     public AppDetailVO getAppDetail(String appId) {
         ChatRoomDO room = requireOwnedApp(appId);
-        String userId = currentUserId();
+        return toDetailVO(room, currentUserId());
+    }
+
+    /**
+     * Renames an owned application. The name is trimmed, collapsed to one line and bounded
+     * to the same length as on creation; blank names are rejected.
+     */
+    public AppDetailVO updateApp(String appId, UpdateAppRequest request) {
+        ChatRoomDO room = requireOwnedApp(appId);
+        String rawName = request == null ? null : request.getName();
+        String normalized = rawName == null ? "" : rawName.replaceAll("\\s+", " ").trim();
+        if (!StringUtils.hasText(normalized)) {
+            throw new ClientException("应用名称不能为空", AppErrorCode.APP_INVALID_REQUEST);
+        }
+        String name = AppSanitizer.oneLine(normalized, MAX_NAME_CHARS);
+        if (!name.equals(room.getTitle())) {
+            Date now = new Date();
+            room.setTitle(name);
+            room.setUpdateTime(now);
+            // Single-column update: never write the whole room row back, otherwise a stale
+            // in-memory room would overwrite a concurrent current_conversation_id / active_version_id.
+            chatRoomMapper.update(null, Wrappers.<ChatRoomDO>lambdaUpdate()
+                    .eq(ChatRoomDO::getId, room.getId())
+                    .set(ChatRoomDO::getTitle, name)
+                    .set(ChatRoomDO::getUpdateTime, now));
+        }
+        return toDetailVO(room, currentUserId());
+    }
+
+    private AppDetailVO toDetailVO(ChatRoomDO room, String userId) {
         AppPreviewVO preview = previewService.getPreviewView(room.getId(), room.getActiveVersionId());
         Integer activeVersionNo = null;
         if (StringUtils.hasText(room.getActiveVersionId())) {
@@ -304,14 +399,20 @@ public class AppService {
                 .eq(AppRunDO::getRoomId, room.getId())
                 .orderByDesc(AppRunDO::getCreateTime)
                 .last("LIMIT 1"));
-        boolean defaultModelReady = modelConfigService.getDefaultForUser(userId) != null;
+        ModelConfigDO defaultModel = modelConfigService.getDefaultForUser(userId);
+        boolean defaultModelReady = defaultModel != null;
+        boolean defaultModelSupportsVision = defaultModelReady
+                && Integer.valueOf(1).equals(defaultModel.getSupportsVision());
         return AppDetailVO.builder()
                 .id(room.getId())
                 .name(room.getTitle())
                 .template(room.getAppTemplate())
+                .templateName(room.getAppTemplateName())
                 .activeVersionId(room.getActiveVersionId())
                 .activeVersionNo(activeVersionNo)
+                .currentConversationId(conversationService.currentConversationId(room))
                 .defaultModelReady(defaultModelReady)
+                .defaultModelSupportsVision(defaultModelSupportsVision)
                 .currentRun(currentRun == null ? null : runCoordinator.toRunVO(currentRun))
                 .latestRun(latestRun == null ? null : runCoordinator.toRunVO(latestRun))
                 .preview(preview)
@@ -323,15 +424,16 @@ public class AppService {
     public List<ChatMessageVO> listMessages(String appId) {
         ChatRoomDO room = requireOwnedApp(appId);
         LoginUser loginUser = UserContext.requireUser();
-        List<ChatMessageDO> messages = chatMessageMapper.selectList(Wrappers.lambdaQuery(ChatMessageDO.class)
-                .eq(ChatMessageDO::getRoomId, room.getId())
-                .orderByAsc(ChatMessageDO::getCreateTime));
+        List<ChatMessageDO> messages = conversationService.listCurrentMessages(room);
         List<ChatMessageVO> result = new ArrayList<>(messages.size());
         for (ChatMessageDO message : messages) {
             boolean agentSender = AppConstants.SENDER_AGENT.equals(message.getSenderType());
+            AppCapabilitySnapshot capabilities = capabilityService.parseSnapshot(message.getCapabilities());
+            List<AppAttachmentVO> attachments = attachmentService.parseSnapshots(message.getAttachments());
             result.add(ChatMessageVO.builder()
                     .id(message.getId())
                     .roomId(message.getRoomId())
+                    .conversationId(message.getConversationId())
                     .senderType(message.getSenderType())
                     .senderId(message.getSenderId())
                     .senderName(agentSender ? AppConstants.BUILDER_AGENT_NAME : loginUser.getUsername())
@@ -339,10 +441,121 @@ public class AppService {
                     .content(message.getContent())
                     .toolEvents(message.getToolEvents())
                     .runId(message.getRunId())
+                    .attachments(attachments.isEmpty() ? null : attachments)
+                    .capabilities(capabilities)
                     .createTime(message.getCreateTime())
                     .build());
         }
         return result;
+    }
+
+    // ------------------------------------------------------------------
+    // Build conversations
+    // ------------------------------------------------------------------
+
+    public List<AppConversationVO> listConversations(String appId) {
+        ChatRoomDO room = requireOwnedApp(appId);
+        return conversationService.listConversations(room);
+    }
+
+    /**
+     * Creates a new build conversation and makes it current. Guarded like version switching:
+     * an active run rejects with A020001, a held per-app lock with A020002. Versions, files,
+     * preview and Agent state are untouched.
+     */
+    public List<AppConversationVO> createConversation(String appId) {
+        ChatRoomDO room = requireOwnedApp(appId);
+        return withConversationLock(room, conversationService::createConversation);
+    }
+
+    /**
+     * Switches the current build conversation. Activating the current conversation is
+     * idempotent; unknown/foreign conversations are rejected with A020015.
+     */
+    public List<AppConversationVO> activateConversation(String appId, String conversationId) {
+        ChatRoomDO room = requireOwnedApp(appId);
+        return withConversationLock(room, lockedRoom ->
+                conversationService.activateConversation(lockedRoom, conversationId));
+    }
+
+    /**
+     * Permanently deletes a non-default build conversation and returns the refreshed conversation
+     * list. Guarded like create/activate: active run → {@code A020001}, held per-app lock →
+     * {@code A020002}, unknown/foreign conversation → {@code A020015}, default conversation →
+     * {@code A020020}. The conversation's messages, attachments, mounted capabilities and Agent
+     * session state are removed; if it was current, the default conversation becomes current.
+     * App files, versions, preview and run history are untouched.
+     */
+    public List<AppConversationVO> deleteConversation(String appId, String conversationId) {
+        ChatRoomDO room = requireOwnedApp(appId);
+        return withConversationLock(room, lockedRoom -> {
+            String target = conversationId == null ? null : conversationId.trim();
+            conversationService.deleteConversation(lockedRoom, target);
+            cleanupDeletedConversation(lockedRoom, target);
+            return conversationService.listConversations(lockedRoom);
+        });
+    }
+
+    /** Best-effort cleanup of resources owned by a just-deleted conversation. */
+    private void cleanupDeletedConversation(ChatRoomDO room, String conversationId) {
+        try {
+            attachmentService.deleteByConversation(room, conversationId);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to clean conversation attachments. appId={}, conversationId={}",
+                    room.getId(), conversationId, ex);
+        }
+        try {
+            // Non-default conversation: clear only the Agent state store entry for its session id.
+            agentEngine.clearSessions(room.getOwnerId(), conversationId, List.of());
+        } catch (RuntimeException ex) {
+            log.warn("Failed to clear deleted conversation Agent state. appId={}, conversationId={}",
+                    room.getId(), conversationId, ex);
+        }
+    }
+
+    /**
+     * Replaces the mounted Skill / MCP capabilities of one conversation. Unlike conversation
+     * creation/activation this mutation is allowed while a run is active (it touches only the
+     * conversation mount columns and never files/versions), so it deliberately skips the
+     * active-run guard and the per-app lock.
+     *
+     * <p>Validation order: Skill/MCP ownership/availability ({@code A020016}/{@code A020017})
+     * first, then conversation membership ({@code A020015}). Returns the refreshed conversation
+     * list (same shape as create/activate).
+     */
+    public List<AppConversationVO> updateConversationCapabilities(
+            String appId, String conversationId, UpdateConversationCapabilitiesRequest request) {
+        ChatRoomDO room = requireOwnedApp(appId);
+        AppCapabilitySnapshot resolved = capabilityService.resolve(room.getOwnerId(),
+                request == null ? null : request.getSkillIds(),
+                request == null ? null : request.getMcpConfigIds());
+        conversationService.updateCapabilities(room, conversationId,
+                capabilityService.skillIds(resolved), capabilityService.mcpConfigIds(resolved));
+        return conversationService.listConversations(room);
+    }
+
+    /**
+     * Runs a conversation mutation under the same guards as version activation: no active run
+     * and the per-app lock (re-checking the run under the lock), reloading the owned room under
+     * the lock so the current-conversation pointer is not stale.
+     */
+    private List<AppConversationVO> withConversationLock(
+            ChatRoomDO room, Function<ChatRoomDO, List<AppConversationVO>> action) {
+        if (runMapper.selectActiveByRoom(room.getId()) != null) {
+            throw new ClientException(AppErrorCode.APP_RUN_BUSY);
+        }
+        if (!lockRegistry.tryLockNow(room.getId())) {
+            throw new ClientException(AppErrorCode.APP_SWITCH_BUSY);
+        }
+        try {
+            ChatRoomDO lockedRoom = requireOwnedApp(room.getId());
+            if (runMapper.selectActiveByRoom(lockedRoom.getId()) != null) {
+                throw new ClientException(AppErrorCode.APP_RUN_BUSY);
+            }
+            return action.apply(lockedRoom);
+        } finally {
+            lockRegistry.unlock(room.getId());
+        }
     }
 
     // ------------------------------------------------------------------
@@ -359,7 +572,8 @@ public class AppService {
 
     public ActivateVersionVO activateVersion(String appId, String versionId) {
         ChatRoomDO room = requireOwnedApp(appId);
-        AppVersionDO target = versionService.requireVersion(room, versionId);
+        // Pre-lock fast 404: reject an unknown/foreign version before touching runs or the lock.
+        versionService.requireVersion(room, versionId);
         if (runMapper.selectActiveByRoom(room.getId()) != null) {
             throw new ClientException(AppErrorCode.APP_RUN_BUSY);
         }
@@ -367,15 +581,19 @@ public class AppService {
             throw new ClientException(AppErrorCode.APP_SWITCH_BUSY);
         }
         try {
-            if (runMapper.selectActiveByRoom(room.getId()) != null) {
+            // Re-read the room and the target version under the lock: a concurrent rename,
+            // conversation switch or version deletion must not be overwritten or raced.
+            ChatRoomDO lockedRoom = requireOwnedApp(room.getId());
+            if (runMapper.selectActiveByRoom(lockedRoom.getId()) != null) {
                 throw new ClientException(AppErrorCode.APP_RUN_BUSY);
             }
-            versionService.switchActiveVersion(room, target);
-            AppPreviewVO preview = previewService.getPreviewView(room.getId(), target.getId());
-            preview.setActiveVersionId(target.getId());
+            AppVersionDO lockedTarget = versionService.requireVersion(lockedRoom, versionId);
+            versionService.switchActiveVersion(lockedRoom, lockedTarget);
+            AppPreviewVO preview = previewService.getPreviewView(lockedRoom.getId(), lockedTarget.getId());
+            preview.setActiveVersionId(lockedTarget.getId());
             return ActivateVersionVO.builder()
-                    .activeVersionId(target.getId())
-                    .activeVersionNo(target.getVersionNo())
+                    .activeVersionId(lockedTarget.getId())
+                    .activeVersionNo(lockedTarget.getVersionNo())
                     .preview(preview)
                     .build();
         } finally {
@@ -465,6 +683,8 @@ public class AppService {
             if (snapshotDir.startsWith(versionService.snapshotRoot())) {
                 deleteRecursively(snapshotDir);
             }
+            chatMessageMapper.deleteByRoomId(appId);
+            conversationService.deleteConversationsForRoom(appId);
             chatRoomMapper.deleteById(appId);
         } catch (RuntimeException ex) {
             log.warn("Failed to clean up app after creation failure. appId={}", appId, ex);

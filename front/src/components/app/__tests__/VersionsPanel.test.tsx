@@ -23,10 +23,18 @@ const V2 = version({ id: 'ver-2', versionNo: 2, summary: '深色主题 + 撤销'
 
 function renderPanel(props: Partial<React.ComponentProps<typeof VersionsPanel>> = {}) {
   const onActivate = vi.fn();
+  const onDelete = vi.fn();
   const utils = render(
-    <VersionsPanel versions={[V2, V0, V1]} activeRun={false} switchingVersionId={null} onActivate={onActivate} {...props} />,
+    <VersionsPanel
+      versions={[V2, V0, V1]}
+      activeRun={false}
+      switchingVersionId={null}
+      onActivate={onActivate}
+      onDelete={onDelete}
+      {...props}
+    />,
   );
-  return { ...utils, onActivate };
+  return { ...utils, onActivate, onDelete };
 }
 
 describe('VersionsPanel', () => {
@@ -85,6 +93,98 @@ describe('VersionsPanel', () => {
     expect(items[0]).toHaveClass('is-switching');
     // active version marker remains
     expect(within(items[1]).getByTestId('version-active-badge')).toBeInTheDocument();
+  });
+
+  it('renders a delete button per version with the documented data attributes and disables the active one', () => {
+    renderPanel();
+    // description explains deletion + automatic renumbering
+    expect(screen.getByText(/非当前激活版本可以删除/)).toBeInTheDocument();
+    expect(screen.getByText(/自动重新编号/)).toBeInTheDocument();
+
+    const items = screen.getAllByTestId('version-item');
+    const expected = [
+      { id: 'ver-0', no: '0' },
+      { id: 'ver-1', no: '1' },
+      { id: 'ver-2', no: '2' },
+    ];
+    items.forEach((item, index) => {
+      const deleteButton = within(item).getByTestId('version-delete-button');
+      expect(deleteButton).toHaveAttribute('data-version-no', expected[index].no);
+      expect(deleteButton).toHaveAttribute('data-version-id', expected[index].id);
+      expect(deleteButton).toHaveAttribute('aria-label', `删除版本 v${expected[index].no}`);
+    });
+
+    // active version cannot be deleted and explains why
+    const activeDelete = within(items[1]).getByTestId('version-delete-button');
+    expect(activeDelete).toBeDisabled();
+    expect(activeDelete).toHaveAttribute('title', '当前激活版本不可删除，请先切换到其他版本');
+    // non-active versions can be deleted
+    expect(within(items[0]).getByTestId('version-delete-button')).toBeEnabled();
+    expect(within(items[0]).getByTestId('version-delete-button')).toHaveAttribute('title', '删除版本 v0');
+    expect(within(items[2]).getByTestId('version-delete-button')).toBeEnabled();
+    expect(within(items[2]).getByTestId('version-delete-button')).toHaveAttribute('title', '删除版本 v2');
+  });
+
+  it('calls onDelete with the selected non-active version only', () => {
+    const { onDelete, onActivate } = renderPanel();
+    const items = screen.getAllByTestId('version-item');
+
+    // disabled active delete button is a no-op
+    fireEvent.click(within(items[1]).getByTestId('version-delete-button'));
+    expect(onDelete).not.toHaveBeenCalled();
+
+    fireEvent.click(within(items[2]).getByTestId('version-delete-button'));
+    expect(onDelete).toHaveBeenCalledTimes(1);
+    expect(onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: 'ver-2', versionNo: 2 }));
+    // deleting never triggers activation
+    expect(onActivate).not.toHaveBeenCalled();
+  });
+
+  it('disables every delete button and extends the lock hint while a run is active', () => {
+    const { onDelete } = renderPanel({ activeRun: true });
+    const items = screen.getAllByTestId('version-item');
+    items.forEach((item) => {
+      expect(within(item).getByTestId('version-delete-button')).toBeDisabled();
+    });
+    // active version keeps its own reason; other versions explain the run lock
+    expect(within(items[1]).getByTestId('version-delete-button')).toHaveAttribute(
+      'title',
+      '当前激活版本不可删除，请先切换到其他版本',
+    );
+    expect(within(items[0]).getByTestId('version-delete-button')).toHaveAttribute(
+      'title',
+      '应用正在运行，暂不能删除版本',
+    );
+    const hint = screen.getByTestId('version-lock-hint');
+    expect(hint).toHaveTextContent('版本切换暂时锁定');
+    expect(hint).toHaveTextContent('版本删除也不可用');
+
+    fireEvent.click(within(items[0]).getByTestId('version-delete-button'));
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+
+  it('disables every delete button while a version switch is in flight', () => {
+    const { onDelete } = renderPanel({ switchingVersionId: 'ver-0' });
+    const items = screen.getAllByTestId('version-item');
+    items.forEach((item) => {
+      expect(within(item).getByTestId('version-delete-button')).toBeDisabled();
+    });
+    expect(within(items[2]).getByTestId('version-delete-button')).toHaveAttribute(
+      'title',
+      '正在切换版本，暂不能删除版本',
+    );
+    fireEvent.click(within(items[2]).getByTestId('version-delete-button'));
+    expect(onDelete).not.toHaveBeenCalled();
+  });
+
+  it('disables the delete button of the version being deleted and shows a deleting state', () => {
+    const { onDelete } = renderPanel({ deletingVersionId: 'ver-0' });
+    const items = screen.getAllByTestId('version-item');
+    const deletingButton = within(items[0]).getByTestId('version-delete-button');
+    expect(deletingButton).toBeDisabled();
+    expect(deletingButton).toHaveAttribute('title', '正在删除该版本…');
+    fireEvent.click(deletingButton);
+    expect(onDelete).not.toHaveBeenCalled();
   });
 
   it('shows an empty state when no versions exist', () => {

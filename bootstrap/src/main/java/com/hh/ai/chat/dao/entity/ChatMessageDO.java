@@ -50,6 +50,15 @@ public class ChatMessageDO {
 
     private String runId;
 
+    /** Build conversation the message belongs to (APP rooms); null belongs to the default session. */
+    private String conversationId;
+
+    /** JSON string snapshot of the run's capability mounts (skills/mcpConfigs); null when none. */
+    private String capabilities;
+
+    /** JSON string snapshot of the run's uploaded image attachments; null when none. */
+    private String attachments;
+
     @TableField(fill = FieldFill.INSERT)
     private Date createTime;
 }

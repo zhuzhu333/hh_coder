@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS t_model_config
     endpoint_url varchar(512) NOT NULL,
     model_name   varchar(128) DEFAULT NULL,
     enabled      smallint     NOT NULL DEFAULT 0,
+    supports_vision smallint  NOT NULL DEFAULT 0,
     create_time  timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     update_time  timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     deleted      integer      NOT NULL DEFAULT 0,

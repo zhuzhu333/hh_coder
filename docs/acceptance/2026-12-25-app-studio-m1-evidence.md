@@ -334,7 +334,7 @@ npm test       # vitest: 10 files / 86 tests passed
 
 ## 6. 已知限制与与需求的偏差
 
-1. **P1 项未实现**（需求已列为 P1，不阻塞 M1）：`DELETE /apps/{appId}`（应用删除/级联清理）、应用重命名、模板中心/Remix、版本标签/diff/下载/删除/保留策略、应用级模型覆盖、附件输入、分享/发布/生产预览网关、token 用量/成本看板、Monaco 代码视图、设备宽度切换/深色主题、Next SSR 增强/短时 SSE 票据；`/console/templates` 未提供（首页 starter 卡片即模板入口）。
+1. **P1 项未实现 / 后续范围**（需求已列为 P1，不阻塞 M1）：模板中心（模板列表/管理页）/Remix、版本标签/diff/下载/删除/保留策略、应用级模型覆盖、附件输入、分享/发布/生产预览网关、token 用量/成本看板、Monaco 代码视图、设备宽度切换/深色主题、Next SSR 增强/短时 SSE 票据。**`/console/templates`（模板中心）仍未提供；但模板体验页 `/console/templates/{templateId}` 已由「体验模板」功能提供**（见本文 §9 与 `README-LOCAL.md` §6.1；体验页 ≠ 模板中心/Remix），首页「应用模板」栏目卡片与「体验模板」入口可用。`DELETE /apps/{appId}`（应用删除/级联清理）与应用重命名已在当前工作区基线提供（`AppController` 的 `DELETE`/`PATCH`、`AppDeletionService`、`AppService.updateApp`；`README-LOCAL.md` §6.3/§6.5 已说明）；本次 07 用例真实执行了删除来源应用并断言其容器/工作区被清理、模板快照/缩略图/模板预览保留（§9）。
 2. **真实模型验收未执行**（§5.1）；2048/待办/深色+撤销的真实模型生成质量与耗时未验证。
 3. **CI 未云端运行**（§5.2）；`real-model.yml` 未运行。
 4. **Docker Desktop 回环绑定不足**：PG/Redis/后端已绑 `127.0.0.1`，但无防火墙容器仍可经 `host.docker.internal` 访问（基线实测）；有效阻断依赖运行时 entrypoint 的 iptables 出网防火墙（`--cap-add=NET_ADMIN` + 默认 root 启动→降权）。`HH_APP_EGRESS_MODE=off` 仅用于排障，会失去私网隔离；生产/CI 必须保持 `public`。Windows 上 `--cap-add=NET_ADMIN` 实测可用；若环境禁止该能力，entrypoint 告警并继续，此时仅回环绑定（不足以阻断 host.docker.internal）。
@@ -395,3 +395,125 @@ npm test       # vitest: 10 files / 86 tests passed
 | 10. 文档、迁移、CI 配置与验收证据齐全；评审可按 README 复现 | ✅（CI 未云端运行；真实模型验收未执行） | 本文档、`README-LOCAL.md`、模块 README、迁移 SQL、CI YAML |
 
 **总体结论**：M1 的 P0 工程闭环（应用工坊创建—生成—预览—修改—版本—刷新恢复—失败/取消恢复—真实 Docker 沙箱—Next.js 迁移与 Atoms 主界面—测试与 CI 配置）已实现并在本地真实验证；**真实模型验收（S1/S3 真实部分与 DoD §4）与 GitHub Actions 云端运行是本次仅有的两项未执行项**，原因与替代验证已在 §5 如实说明；其余已知限制/偏差均已列出（§6），不构成 M1 核心闭环阻断。
+
+---
+
+## 9. 体验模板（模板体验页 / 模板预览）验收证据（2026-12-25 增量）
+
+> 需求：`docs/体验模板功能点设计.md`（§9 验收标准）；设计：`docs/体验模板体验应用模块设计.md`（§8 验收对照、§9 实施拆分）；任务：T5（E2E + 文档/验收证据）。
+> 真实性声明：本节只记录**真实执行**的命令/输出；未执行、未覆盖或由其他任务层覆盖的项均明确标注，不伪造通过。原 §1–§8 为 M1 首轮验收记录，保持不变（§6 第 1 条的「`/console/templates` 未提供」已按本次增量更新：模板中心仍 P1，模板**体验页** `/console/templates/{templateId}` 已提供）。
+
+### 9.1 交付范围（体验模板增量）
+
+| 层 | 交付内容 |
+|---|---|
+| 后端（T1/T2） | `t_app_template_preview` 幂等迁移（`2026-12-25-app-template-preview.sql` + `01-schema.sql` 同步）；`AppTemplatePreviewDO/Mapper/VO`；`AppPreviewPortAllocator`（共享端口分配：应用从低到高/模板从高到低、两表+预留+OS 探测）；`AppTemplatePreviewService`（异步单飞启动、`refresh=false` 只读+续期、staging 还原+`tree_hash` 校验+原子替换、容量 LRU、空闲回收、重启对账、`removeTemplatePreview` 契约）；`GET /app-templates/{id}`、`GET /app-templates/{id}/preview`（`Cache-Control: no-store`）；`ContainerSpec.kind` + `hh.app.kind=template-preview` 标签；`AppRecoveryRunner` 追加模板预览对账；`AppProperties` 新增 `HH_APP_TEMPLATE_PREVIEW_IDLE_TTL`（默认 `PT30M`）/`HH_APP_TEMPLATE_PREVIEW_MAX_COUNT`（默认 `4`） |
+| 前端（T4） | `/console/templates/[templateId]` 路由 + `TemplateExperience` + `useTemplatePreview`（状态机/轮询/60s 续期/Abort/generation）；`PreviewFrame` 参数化 `variant='template'`/`paused`/`onIframeLoad`（默认 app 变体不变）；首页模板卡片重构（主区域 `Link`→体验页、`体验模板` 入口、`选用/已选择` toggle、`使用模板` 直建、`app-template-use-error`）；`ConsoleShell` 模板前缀高亮；样式；组件测试 |
+| E2E（T5） | `e2e/tests/07-template-experience.spec.ts`（10 个用例，真实后端+真实 Docker+真实前端+脚本化模型）；`e2e/lib/api.ts` 模板/预览 helper 与 `createApp(templateId)`（超时 480s，与前端 `CREATE_APP_TIMEOUT_MS` 对齐）；`e2e/lib/ui.ts` 模板卡片/体验页 helper；`e2e/lib/docker.ts` 真实容器断言；`e2e/global-setup.ts` 透传模板预览 TTL/LRU env（默认不注入，不改变既有默认行为） |
+| 文档（T5） | 本 §9；`README-LOCAL.md`（配置/操作步骤 §6.1/FAQ §8/已知限制 §9）；`front/README.md`（路由/卡片与体验页交互/testid/测试）；`e2e/README.md`（07 用例说明、运行结果、未执行项） |
+
+### 9.2 E2E 07 运行结果（真实执行）
+
+> 执行状态：**已执行**（2026-12-25 18:53:51–18:56:07 Asia/Shanghai；新后端 17:28 打包 + 3000 `next start` 生产构建）。最终代码连续两次全绿（run1 18:51:06–18:53:24；run2 18:53:51–18:56:07）；下列命令/结果/逐用例耗时以 run2（=`e2e/.artifacts/07-run.log`）为准。
+> 真实执行前提修复（见 §9.6）：共 6 次运行；前 4 次因测试脚本问题（A020002 竞态重试、棋盘谓词过严、`appContainers` 未按 kind 过滤、未 ensure 导致 STOPPED、`waitForTemplatePreviewRunning` 不做 ensure）与环境问题（容器出网代理 127.0.0.1:7890 失效导致 npm ci `ECONNRESET`；环境被外部停止）失败；**未修改任何后端/前端实现文件**。
+
+- 执行时间：run2 **2026-12-25 18:53:51–18:56:07**（Asia/Shanghai，Playwright 报告 `10 passed (2.3m)`；`results.json.stats`: `expected=10, skipped=0, unexpected=0, flaky=0, duration=136766.787ms ≈ 2m16.8s`）；run1 **18:51:06–18:53:24**（`10 passed (2.3m)`，`duration=137575.163ms`）。
+- 命令：`cd e2e && npx playwright test tests/07-template-experience.spec.ts`（默认 list + html + json reporter；Chromium 1440×900；workers=1、retries=0；`globalSetup` 复用 9090/3000、启动 mock 4099；`globalTeardown` 停止 mock）。
+- 环境：Windows 11 + Docker Desktop 29.10.1；JDK 25；Node 24 / npm 11；后端新 jar（17:28 打包，PID 27664，:9090）；前端 Next.js 16.5.3 生产构建（15 路由，含 `/console/templates/[templateId]`，:3000 `next start`）；脚本化模型 `mock-echo`（:4099）；workspace=`D:\orca\hh_coder\workspace`。
+- 准备（`beforeAll`，run2 约 65s）：注册用户 A（`2136415123232116738`）/用户 B（`2136415123601215490`）→ 脚本化模型生成 2048 来源应用 `2136415123949342721`（预览端口 20006，run SUCCEEDED）→ `POST /apps/{sourceAppId}/templates` 保存模板 `2136415257399513089`（缩略图 233792B；`A020002` 竞态自动重试 1 次后成功）→ 模板预览 ensure 预热至 RUNNING（端口 **20995**；`snapshotSha256=d76839949f10…`）。
+- 逐用例结果（run2，耗时取 `results.json` 各 test duration）：
+
+| # | 用例 | 结果 | 耗时 | 关键实测证据 |
+|---|---|---|---|---|
+| 1 | F1 首页模板卡片 → 体验页 | passed | 1.6s | `app-template-card`/`app-template-card-link`（href=`/console/templates/2136415257399513089`、aria-label=`体验模板 <模板名>`）/`app-template-card-enter`/`app-template-select-toggle`/`app-template-use-button`；点击进入体验页、标题=模板名、返回链接=`/console/apps#app-templates`；前后 `listApps` 不变 |
+| 2 | F2/F3/S2 体验页 RUNNING + iframe 真实交互 + 安全属性 | passed | 1.6s | `data-phase=running`；`preview-frame` 可见，`.browser-frame[data-preview-kind=template]`、`data-overlay=none`；src=`http://127.0.0.1:20995`（独立 origin、端口 20000–20999、无 satoken/平台 token）；`sandbox="allow-scripts allow-same-origin allow-forms"`、`referrerpolicy=no-referrer`、无 `allow`；`template-experience-ready` 就绪文案；新窗口 `target=_blank`/`rel="noopener noreferrer"`/href=预览 URL；iframe 内注入 `[2,2,0,0]` 后真实 `ArrowLeft` → 首行首格=4（合并后 2 块、score=4、`hh-2048-game-state` 存档同步）；预览源 localStorage/cookie 无 satoken、无平台 token |
+| 3 | F6/S4 无应用数据 + 容器规格 + 端口不冲突 + 快照只读 + no-store | passed | 4.2s | 体验前后 `listApps`/用户应用目录/来源应用版本与消息数不变；`hh-tpl-2136415257399513089` 唯一、无 `hh-app-*` 模板容器；labels `managed=true/kind=template-preview/id=2136415257399513089/user=2136415123232116738`；挂载 `_template_previews/2136415257399513089/output→/app`(bind) + `hh-tpl-2136415257399513089-modules→/app/node_modules`(volume)、无 docker.sock；Memory=2147483648(2048MB)/NanoCpus=2000000000/PidsLimit=256/Privileged=false/NetworkMode=bridge；端口仅 `127.0.0.1:20995→5173/tcp`；模板端口不在 `listApps` 应用预览端口集合、≠来源应用端口 20006；快照 sha256 不变；`GET .../preview?refresh=false` 响应 `Cache-Control: no-store`、URL 无 token |
+| 4 | F4/F5 「使用此模板」→ 独立应用 + 问候语 | passed | 9.7s | UI 点击 `template-experience-use` → 跳转 `/console/apps/2136415427872804865`；标题「未命名应用」、v0、`message-agent` 含「需要为你来做点什么！」；`listApps` 恰 +1；`template=templateId`、v0 `summary=应用模板：…`、消息恰 1 条问候；独立工作区含 `package.json`/`src/App.tsx`；`hh-app-2136415427872804865` 运行、端口≠20995；模板预览仍 RUNNING 同端口、快照不变 |
+| 5 | F7/C1/C2 10 个 BrowserContext 并发 | passed | 4.5s | 预热 RUNNING(20995) 后 10 个独立 Context 并发打开体验页：10/10 `data-phase=running`、iframe 内棋盘 tiles=2、src 全部 `http://127.0.0.1:20995`（port/origin 各 1 个唯一值）；`docker ps` 模板预览容器计数=1（`hh-tpl-2136415257399513089`，Running，端口绑定仅 `127.0.0.1:20995->5173/tcp`）；`listApps` 不变、快照不变；10 页无平台 console 错误/致命预览 JS 错误 |
+| 6 | S1/S5 权限与安全 + 未登录 401 + 快照/缩略图 | passed | 2.4s | B 调 detail/preview(refresh=true/false)/`POST /apps {templateId}` → 全部 `A020011`，B 仍 0 应用；B 打开体验页 → `data-phase=notFound`、错误卡「模板不存在或无权访问」+ 返回链接、无 iframe/遮罩/重试/使用/新窗口/就绪提示、无模板名/来源名/宿主路径泄漏；点返回 → `/console/apps#app-templates` 且 `#app-templates` 存在；未登录 `GET /app-templates`、`/{id}`、`/{id}/preview`（含 refresh=false）→ 401 + `A000401`；不存在的模板 id → `A020011` 且无容器；A 的预览容器仍唯一、RUNNING、同端口；快照/缩略图 sha256 不变、缩略图 200+`image/png`+PNG magic、B 读缩略图被拒且不返回 PNG |
+| 7 | 运行时错误恢复：docker stop → 续期 ERROR → 重试同端口 | passed | 5.9s | 记录 src=`http://127.0.0.1:20995` → `docker stop hh-tpl-2136415257399513089` → `refresh=false` 瞬态 `ERROR/B020001`、`lastError=模板预览健康检查失败，请点击重试恢复`、port=20995 保持；`visibilitychange` 唤醒续期（设计 §7.4 步骤 6）→ `data-phase=error`、`preview-overlay[data-status=ERROR]` 文案「模板预览暂不可用」+失败原因、无 iframe/就绪提示、`preview-retry-button`「重试」；点击重试 → `running`+就绪 → iframe src 与端口完全不变（20995）、同容器 `hh-tpl-…` 恢复运行、仍仅 1 容器、API RUNNING 同端口、iframe 内棋盘恢复 |
+| 8 | 模板快照缺失 → A020012 → 恢复同端口 | passed | 5.8s | 记录端口 20995 后把快照重命名为 `.e2e-bak` → 重载体验页 → `data-phase=unavailable`、`template-experience-error[data-error-kind=unavailable]`、标题「模板暂不可用」、说明/详情含「模板快照缺失或损坏」/「模板暂不可用：模板快照缺失或已损坏」、无 iframe/遮罩/重试/就绪提示、`template-experience-use` 存在且 disabled、新窗口 aria-disabled、返回链接正确、无宿主路径泄漏；`refresh=false`/`refresh=true` 均 `ERROR/A020012` 且保留端口；无运行中/无模板预览容器（容器移除后 `docker inspect` 无对象）；恢复快照（sha256 一致）→ 重载 → `running`+就绪、同端口 20995、棋盘恢复、容器重新运行且唯一 |
+| 9 | F10 删除来源应用后模板仍可体验/使用 | passed | 14.6s | `DELETE /apps/2136415123949342721` → 来源应用从 `listApps` 消失、`hh-app-2136415123949342721` 容器被清理、其工作区目录被清理；模板仍在列表、快照/缩略图存在且 sha256 不变、缩略图 200+PNG；`hh-tpl-…` 仍运行、预览 RUNNING 同端口 20995；体验页仍 RUNNING 同端口+棋盘可交互；API `POST /apps {templateId}` 创建 `2136415553659981825`（独立工作区/v0 summary/问候语/`hh-app-*` 运行/端口≠20995）；模板快照不变 |
+| 10 | F8/C3 两独立会话并发使用模板 | passed | 16.5s | 同一 owner 两个独立 BrowserContext 同时打开体验页→均 RUNNING→同时点击「使用此模板」→ 分别跳转 `/console/apps/2136415606327857153` 与 `/console/apps/2136415606399160321`（不同 appId）；两边工作台均显示「未命名应用」+问候语；`listApps` 恰 +2；两应用 `template=templateId`、独立工作区（各含 `package.json`/`src/App.tsx`、目录互异）、v0 `summary=应用模板：…`、问候消息、`hh-app-*` 运行、端口不同且均≠20995；模板快照不变、模板预览 RUNNING 同端口 20995 且仅 1 容器 |
+
+- 原始日志：**`e2e/.artifacts/07-run.log`**（run2 原始控制台输出，UTF-8；`10 passed (2.3m)`）；重复运行记录 `e2e/.artifacts/07-run-pass1.log`（run1）、`07-run-pass2.log`（=run2 副本）；失败尝试存档 `07-run-attempt1.log`（beforeAll A020002）、`07-run-attempt2.log`（F2/F3/F4 失败+环境中断）、`07-run-attempt3.log`（容器 npm ci ECONNRESET）、`07-run-attempt4.log`（helper 未 ensure 卡 beforeAll）；attempt2 的 3 份错误上下文 `e2e/.artifacts/07-attempt2-error-contexts/`。
+- 报告/结果：`e2e/.artifacts/playwright-report/index.html`、`e2e/.artifacts/results.json`（本次 07 运行覆盖；01–06 全量记录仍以 `e2e/.artifacts/full-run.log` 为准）。
+- 截图（10 张，`e2e/.artifacts/screenshots/`）：`07-template-card-entry.png`、`07-template-experience-running.png`、`07-template-use-workbench.png`、`07-template-concurrency-10.png`、`07-template-not-found.png`、`07-template-runtime-error.png`、`07-template-unavailable-a020012.png`、`07-template-unavailable-recovered.png`、`07-template-concurrent-use-a.png`、`07-template-concurrent-use-b.png`。
+- 清理：`afterAll` 通过 `DELETE /apps/{appId}` 清理了本用例创建的 4 个应用（`2136415427872804865`、`2136415553659981825`、`2136415606327857153`、`2136415606399160321`，run2）；来源应用已在用例 9 删除；模板 `2136415257399513089` 保留（无模板删除接口），`hh-tpl-2136415257399513089` 预览容器（RUNNING，20995）与 `_template_previews/2136415257399513089` 工作区由空闲 TTL/重启对账/lead 统一清理；run1 模板 `2136414587325894657`（20996）同样保留；attempt3/4 残留由 lead 统一清理。**lead 最终收尾（已执行）**：清理全部 `e2e_*` 测试用户/应用/模板/预览行/容器/卷/工作区与预览目录（含 run1/run2/attempt1–4 残留），仅保留 admin 既有模板 `2136342175481602050` 及其预览状态/工作区；`e2e/.artifacts/` 下的日志/报告/截图作为证据保留。
+- 未执行/未覆盖项：见 §9.5。
+
+### 9.3 需求 §9 验收对照（体验模板）
+
+> 验证方式：**E2E** = `07-template-experience.spec.ts`（真实后端/真实 Docker/真实前端/脚本化模型）；**IT** = 后端真实 Docker 集成测试（T3）；**UT** = 后端单元测试（T1/T2）；**FT** = 前端 Vitest/RTL（T4）。本表在 T5 执行后按实际结果标注；未执行项不标通过。
+
+**非 07 验证层的执行记录（由对应任务/负责人执行，真实数字；以 lead 汇总为准）**
+
+- **T1 后端底座（backend-foundation）**：目标单测 **33/33 通过**（`AppPropertiesTest` 6、`ContainerSpecTest` 16、`DockerCliRuntimeClientTest` 11，含真实 Docker 用例 3 例）；T1 完成时全量 `mvn -B -pl bootstrap -am test` = **290 tests, 0 failures, 0 errors, 11 skipped**（`AppStudioIntegrationTest` 等按环境跳过属预期）。
+- **T4 前端（frontend）**：`npm test` = **11 test files / 141 tests passed**（新增/更新：`TemplateExperience.test.tsx` 30、`AppsHome.test.tsx` 23、`PreviewFrame.test.tsx` 16；既有 8 文件 72 例保持通过）；`npm run lint` = **0 warnings / 0 errors（62 files）**；`npx tsc --noEmit` = exit 0；`npm run build` = exit 0、**15 条路由**，含动态路由 `ƒ /console/templates/[templateId]`（实测 `GET /console/templates/123` 返回 200、`<title>模板体验 · HH Coder</title>`）。
+- **T2 后端核心（backend-preview）**：`mvn -B -pl bootstrap -am test` = **379 tests / 0 fail / 11 skipped**；其中 `AppTemplatePreviewServiceTest` 75、`AppPreviewPortAllocatorTest` 10、`AppTemplateServiceTest` 13、`DockerCliRuntimeClientTest` 11（真实 Docker 用例真跑）。
+- **T3 真实 Docker 集成（`AppTemplatePreviewIntegrationTest`）**：**11/11 通过**（类耗时 100.6s；真实 PG/Redis/文件系统/HTTP/Docker；含并发单容器、对账/空闲/LRU、A020012、删除来源应用、并发使用模板等）；lead 复核后端全量 `mvn -B -pl bootstrap -am test` = **390 tests / 0 failures / 0 errors / 22 skipped**（含 T3；T1/T2 数字为阶段结果，最终全量以 390 为准）；lead 独立复跑 T3：`HH_DOCKER_TESTS=true mvn -B -pl bootstrap -am test -Dtest=AppTemplatePreviewIntegrationTest` = **11/11 通过，类耗时 140.7s**，运行后无 `itbt`/`hh-tpl-*` 残留。
+- **T5 E2E 07（本次真实执行）**：**10 passed / 0 failed / 0 skipped，2.3m**（run1/run2 连续两次全绿；详见 §9.2；原始日志 `e2e/.artifacts/07-run.log`）。
+
+| 类别 | 验收项 | 验证方式与证据 | 本次结果 |
+|---|---|---|---|
+| 功能 | 首页模板卡片可点击打开模板体验页 | E2E 07 用例 1（`app-template-card-link` href/aria-label、点击进入 `/console/templates/{id}`、不创建应用）；FT `AppsHome.test` 通过 | ✅ E2E 通过（1.6s）+ FT 通过 |
+| 功能 | 体验页启动后展示模板应用 iframe，可实际交互试玩 | E2E 07 用例 2（`data-phase=running`、`preview-frame`、iframe 内 2048 真实按键合并 2+2→4、localStorage 状态）；IT/FT 通过 | ✅ E2E 通过（1.6s）+ FT/IT 通过 |
+| 功能 | 体验页加载、启动、错误、重试状态完整 | E2E 07 用例 2/7/8（starting→running、docker stop→续期 ERROR→重试恢复同端口、A020012 不可用错误卡）；FT 状态机 1–18 通过 | ✅ E2E 通过（用例 2/7/8；`paused` 路径见 §9.5）+ FT 通过 |
+| 功能 | 点击「使用此模板」创建独立应用并进入工作台 | E2E 07 用例 4（UI 点击→`/console/apps/{appId}`、独立 appId/工作区/v0/容器/端口）；IT/FT 通过 | ✅ E2E 通过（9.7s，新应用 `2136415427872804865`）+ IT/FT 通过 |
+| 功能 | 未输入文字使用模板后工作台显示 `需要为你来做点什么！` | E2E 07 用例 4/9/10（`message-agent` 文本 + 消息 API）；FT 通过 | ✅ E2E 通过（用例 4/9/10）+ FT 通过 |
+| 功能 | 体验模板不会在最近应用列表中产生应用记录 | E2E 07 用例 1/3/5（`listApps` 前后一致、用户工作区目录不变、来源应用版本/消息计数不变、10 并发体验不产生应用）；IT 表计数通过 | ✅ E2E 通过（用例 1/3/5）+ IT 通过 |
+| 功能 | 多个客户端同时打开同一模板体验页时只存在一个模板预览容器 | E2E 07 用例 5（10 个 BrowserContext 并发→`docker ps` 计数=1、同 port/src、10 个 iframe 可交互）；UT/IT 单飞通过 | ✅ E2E 通过（4.5s：10/10 RUNNING、容器=1、src 全为 `http://127.0.0.1:20995`）+ UT/IT 通过 |
+| 功能 | 同时点击「使用此模板」的多个用户各得到一个独立应用 | E2E 07 用例 10（第一阶段模板 owner 私有，按设计 P16 用同一 owner 两个独立 BrowserContext 并发点击→不同 appId/工作区/版本/容器/端口）；IT 两用户并发通过；跨用户共享模板属第三阶段（B 使用 A 模板被 `A020011` 拒绝，用例 6 断言） | ✅ E2E 通过（16.5s：不同 appId/工作区/容器/端口）+ IT 通过；跨用户共享见 §9.5 |
+| 功能 | 同一模板空闲超时后容器停止，再次访问可以恢复 | 由后端 UT/IT 覆盖（直接改 `last_active_time` + `cleanupIdleTemplatePreviews()` 或短 TTL 配置）；E2E 不等待默认 30min TTL；E2E 用例 7 覆盖 docker stop→续期 ERROR→重试恢复同端口 | 未在 E2E 等待 30min（UT/IT 通过）；E2E 用例 7 通过（5.9s，同端口 20995 恢复） |
+| 功能 | 模板快照、缩略图不因体验或删除来源应用而被删除 | E2E 07 用例 3/6/9（体验/B 越权/删除来源应用前后 sha256 不变、缩略图 200+PNG magic、删除来源应用后模板仍可体验/使用）；IT/UT 哈希断言通过 | ✅ E2E 通过（用例 3/6/9 + 10；快照 sha256 `d76839949f10…` 全程不变）+ IT/UT 通过 |
+| 安全 | 模板预览接口校验用户对模板的访问权限 | E2E 07 用例 6（B 调 detail/preview/创建→`A020011`；B 打开体验页→「模板不存在或无权访问」错误卡、无 iframe/无新容器；未登录→401）；UT/IT 通过 | ✅ E2E 通过（2.4s）+ UT/IT 通过 |
+| 安全 | 预览 iframe 使用独立源，不携带平台 `satoken` | E2E 07 用例 2（独立 origin、`src` 无 `satoken`/平台 token、sandbox 三权限无顶层导航/弹窗、`referrerPolicy=no-referrer`、预览源 localStorage/cookie 无 satoken）；FT 通过；复用 06 安全回归 | ✅ E2E 通过（用例 2）+ FT 通过；06 全量回归记录见 §5（本次未重跑 01–06） |
+| 安全 | 模板预览不能修改模板快照 | E2E 07 用例 3/6/9/10（快照 sha256 不变）；UT 哈希断言通过；IT 通过 | ✅ E2E 通过（用例 3/6/9/10）+ UT/IT 通过 |
+| 安全 | 端口分配不会与应用预览端口冲突 | E2E 07 用例 3（`docker inspect` 容器端口 `127.0.0.1:{port}→5173`，模板端口不在 `listApps` 应用预览端口集合、≠来源应用端口）、用例 4/9/10（新应用端口≠模板端口）；UT `AppPreviewPortAllocatorTest` 通过；IT 通过 | ✅ E2E 通过（模板端口 20995 ≠ 来源应用 20006，且不在应用预览端口集合；新应用端口均≠20995）+ UT/IT 通过 |
+| 安全 | 未能访问他人私有模板的预览 | 同「模板预览接口校验权限」（用例 6） | ✅ E2E 通过（用例 6） |
+| 并发 | 10 个浏览器同时打开同一模板体验页，预览容器数量为 1 | E2E 07 用例 5（10 Context + `docker ps -a --filter label=hh.app.kind=template-preview --filter label=hh.app.id={templateId}` 计数=1、同 port/src）；UT/IT 通过 | ✅ E2E 通过（4.5s，容器=1，端口绑定仅 `127.0.0.1:20995->5173/tcp`） |
+| 并发 | 并发启动请求有互斥/等待机制，不重复创建容器 | E2E 07 用例 5（10 并发后仍 1 容器 1 端口绑定）；UT 10 线程单飞通过；IT 并发 ensure 通过 | ✅ E2E 通过（用例 5）+ UT/IT 通过 |
+| 并发 | 多个用户同时使用模板创建应用，应用工作区、版本、容器互不干扰 | E2E 07 用例 10（两个独立会话并发点击→不同 appId/独立工作区/v0/容器/端口）；IT 两用户并发通过；跨用户共享模板属第三阶段 | ✅ E2E 通过（16.5s，两个应用独立工作区/容器/端口）+ IT 通过 |
+| 并发 | 超过预览容器上限时按 LRU 回收空闲模板预览 | 由后端 UT/IT 覆盖（`max=2` + 3 模板 / `cleanupIdleTemplatePreviews`）；E2E 默认 `HH_APP_TEMPLATE_PREVIEW_MAX_COUNT=4` 不构造 4+ 模板；`global-setup.ts` 已支持透传短 TTL/LRU 环境变量做专项运行 | 未在 E2E 等待/构造（UT/IT 通过） |
+
+> 说明：UT（T1/T2）、IT（T3）、FT/构建（T4）由对应任务/负责人执行并回报，lead 复核；T5 只对亲自执行并取得原始输出的 E2E 07 填真实数字与日志路径，不代填、不推断。01–06 全量回归记录见本文件 §5 与 `e2e/README.md` §5/§6（本次 07 运行未重跑 01–06；06 安全项的既有 55/55 记录保持有效，07 新增的模板 iframe/容器断言独立复验同类属性）。
+
+### 9.4 E2E 07 关键实测值（run2，均来自脚本断言/日志/独立复查）
+
+- **模板与端口**：`templateId=2136415257399513089`、`sourceAppId=2136415123949342721`（应用预览端口 20006）、模板预览端口 **20995**（在 20000–20999 内，且 ≠ 来源应用端口、不在 `listApps` 应用预览端口集合）。run1 为 `templateId=2136414587325894657`、端口 **20996**，两次运行互不干扰。
+- **容器 inspect（run2，脚本断言通过后独立复查）**：`hh-tpl-2136415257399513089`：`State.Running=true`、`Memory=2147483648`（2048MB）、`NanoCpus=2000000000`（2 CPU）、`PidsLimit=256`、`Privileged=false`、`NetworkMode=bridge`；labels：`hh.app.managed=true`、`hh.app.kind=template-preview`、`hh.app.id=2136415257399513089`、`hh.app.user=2136415123232116738`；挂载仅 `bind /run/desktop/mnt/host/d/orca/hh_coder/workspace/_template_previews/2136415257399513089/output → /app` 与 `volume hh-tpl-2136415257399513089-modules → /app/node_modules`；端口绑定 **`127.0.0.1:20995 → 5173/tcp`**（脚本断言仅 1 个绑定）。
+- **体验页/iframe**：`data-phase=running`；iframe src=`http://127.0.0.1:20995`（独立 origin）；`sandbox="allow-scripts allow-same-origin allow-forms"`、`referrerpolicy=no-referrer`、无 `allow`；就绪提示条出现；iframe 内 2048 真实按键：`[2,2,0,0]` → 左移合并后首行首格=4（tiles=2、score=4、预览源 `hh-2048-game-state` 存档 score=4）；预览源 localStorage/cookie 不含 satoken。
+- **10 并发**：10 个独立 BrowserContext 均 RUNNING；10 个 iframe src 全为 `http://127.0.0.1:20995`（port/origin 各 1 个唯一值）；每个 iframe 内 tile 数=2；`docker ps` 模板预览容器计数=1、同名、Running；`listApps` 前后一致。
+- **权限/未登录**：用户 B → detail/preview(refresh=true/false)/`POST /apps {templateId}` 全部 `A020011`；B 体验页 `data-phase=notFound`、错误卡「模板不存在或无权访问」、无 iframe/重试/使用/新窗口；未登录 `GET /app-templates`、`/{id}`、`/{id}/preview`、`?refresh=false` → HTTP 401 + `A000401`；不存在的模板 id → `A020011` 且无容器。
+- **运行时错误恢复**（run2 用例 7，5.9s）：`docker stop hh-tpl-2136415257399513089` 后 `refresh=false` → `status=ERROR, errorCode=B020001, lastError=模板预览健康检查失败，请点击重试恢复, port=20995`；页面经 `visibilitychange` 唤醒续期进入 `error`（`preview-overlay[data-status=ERROR]`「模板预览暂不可用」+ 失败原因、`preview-retry-button`「重试」、无 iframe/就绪提示）；点击重试后恢复 `running`+就绪，iframe src/端口仍为 `http://127.0.0.1:20995`，同容器恢复运行、仍仅 1 容器、棋盘可交互。
+- **A020012 与恢复**（run2 用例 8，5.8s）：快照移走 → `data-phase=unavailable`、错误卡「模板暂不可用」+ 说明/详情、`template-experience-use` disabled、无 iframe/遮罩/重试/就绪提示；`refresh=false`/`refresh=true` 均 `ERROR/A020012` 且保留端口 20995；容器被移除（`docker inspect` 无对象）；恢复快照（sha256 与原始一致）后重载 → `running`+就绪、同端口 20995、棋盘恢复、容器重新运行且唯一。
+- **快照/缩略图只读**：模板快照 sha256=`d76839949f10…` 在体验、B 越权、A020012 恢复、删除来源应用、并发使用前后均不变；缩略图存在、哈希不变、`GET /app-templates/{id}/thumbnail` → 200 + `image/png` + PNG magic（run2 保存时 233792B）；B 读取被拒且不返回 PNG。
+- **删除来源应用**（run2 用例 9，14.6s）：`DELETE /apps/2136415123949342721` 后来源应用从 `listApps` 消失、`hh-app-2136415123949342721` 容器被清理、其应用工作区目录被清理；模板仍在列表、快照/缩略图不变、预览仍 RUNNING 同端口 20995；模板仍可体验（同端口 iframe 棋盘可交互）与使用（API 创建 `2136415553659981825`：独立工作区/v0 `应用模板：…`/问候语/`hh-app-*` 运行/端口≠20995）。
+- **并发使用模板**（run2 用例 10，16.5s）：两个独立 BrowserContext 同时点击「使用此模板」→ 分别跳转 `2136415606327857153`、`2136415606399160321`（不同 appId，均 ≠ 来源应用）；两边工作台均「未命名应用」+问候语；`listApps` 恰 +2；两应用独立工作区（目录互异）/v0/`hh-app-*` 运行/端口不同且均≠20995；模板预览仍 RUNNING 同端口 20995 且仅 1 容器。
+- **清理**：run2 `afterAll` 删除 4 个自建应用（`2136415427872804865`、`2136415553659981825`、`2136415606327857153`、`2136415606399160321`）；来源应用已删除；模板与 `hh-tpl-*` 预览容器随后由 lead 统一清理完毕（含 run1/run2/attempt1–4 全部 e2e 测试数据；仅保留 admin 既有模板 `2136342175481602050`；证据日志/截图保留，见 §9.2 清理说明）。
+
+### 9.5 未执行项 / 已知边界（体验模板）
+
+- **默认 30min 空闲 TTL 与 LRU=4 淘汰未在 E2E 真实等待**：由后端 UT/IT 覆盖（直接调整 `last_active_time`/`max-count` 或调用 `cleanupIdleTemplatePreviews`/`enforceCapacity`）；`e2e/global-setup.ts` 已透传 `HH_APP_TEMPLATE_PREVIEW_IDLE_TTL`/`HH_APP_TEMPLATE_PREVIEW_MAX_COUNT` 以支持短配置专项运行（仅当后端由 global-setup 启动时生效；外部已运行后端需自行设置 env）。E2E 改用 `docker stop hh-tpl-*` 验证续期瞬态 `ERROR`→「重试」恢复同端口。
+- **`paused`（状态行 `STOPPED` →「模板体验已暂停」+「继续体验」）未在 E2E 触发**：需等待空闲 TTL 或 LRU 或重启对账；由后端 IT 与前端 FT（mock 返回 STOPPED）覆盖，E2E 覆盖同类的 `ERROR`→「重试」恢复路径。
+- **`A020003`（无默认模型）体验页 banner 未在 E2E 覆盖**：`provisionUser` 默认启用脚本化模型；由 FT 用例覆盖（`TemplateExperience.test`）。
+- **多用户共用同一模板的并发体验/创建**：第一阶段模板为 owner 私有（`requireOwnedTemplate`），用户 B 访问 A 的模板统一 `A020011`（E2E 用例 6 断言）；因此「多用户同时使用模板」（需求 §5.3/C3）在 E2E 以**同一 owner 的两个独立 BrowserContext 会话**并发点击「使用此模板」验证独立 appId/工作区/版本/容器/端口（设计 P16/§8.3）；跨用户共享模板为第三阶段（设计 §1.4/§10.3）。
+- **模板删除（`removeTemplatePreview` 清理契约）**：本阶段无模板删除 UI/接口（需求 §10），仅后端 UT 覆盖契约与清理边界；E2E 只验证模板快照/缩略图不被体验/删除来源应用影响。
+- **模板预览 dev server 共享**：一期每模板 1 个 Vite dev server 容器（非静态构建/静态服务，第二阶段）；10 客户端共享 HMR；同浏览器多标签共享预览源 `localStorage`（需求 §5.2 默认接受），标签级隔离不在范围。
+- **模板预览源直连**：本地 `127.0.0.1:20000-20999` 独立 origin 直连、无网关鉴权（与应用预览同为 M1 范围；生产网关/超时票据为 P1）；远程多客户端访问需配置 `HH_APP_PREVIEW_HOST` 或等待网关（需求 §5.4）。
+- **清理策略**：07 用例创建的应用在 `afterAll` 通过 `DELETE /apps/{appId}` 尽力清理；模板无删除接口，`t_app_template` 行、模板快照/缩略图与 `hh-tpl-{templateId}` 预览容器保留（容器由空闲 TTL 停止或重启对账回收；工作区 `_template_previews/{templateId}` 保留复用）——与既有 E2E「不删除历史应用」不同，07 会删除自身创建的应用，避免容器/端口堆积。
+
+### 9.6 失败与修复记录（真实执行；未修改后端/前端实现文件）
+
+> 07 共执行 6 次：前 4 次失败（attempt1–4），第 5、6 次（run1/run2）连续 10/10 全绿。所有失败均判定为**测试脚本问题或环境问题**，修复范围仅 `e2e/` 测试资产与临时运行环境（本地 7890 代理）；**未修改任何后端/前端实现文件**。attempt1–4 原始日志均保留于 `e2e/.artifacts/`。
+
+| 尝试 | 时间（Asia/Shanghai） | 结果 | 现象与根因 | 处置（测试侧 / 环境） |
+|---|---|---|---|---|
+| attempt1 | 17:29–17:30 | beforeAll 失败（0 passed / 9 did not run） | `POST /apps/{sourceAppId}/templates` → `A020002 应用正在切换版本，请稍后重试`：run 刚进入 SUCCEEDED 时 run 收尾仍短暂持有应用锁（`AppTemplateService.createFromApp` 的 `tryLockNow` 既有并发保护，非缺陷） | 测试侧新增 `createTemplateWhenIdle`：对 `A020002`/`A020001` 有界重试（最多 30 次 × 800ms）；attempt2 起日志可见「保存模板暂忙（第 1/30 次）」后成功。日志 `07-run-attempt1.log` |
+| attempt2 | 17:31–17:34:54 | F1 passed；F2/F3/F4 failed；随后环境被外部停止中断 | ① F2：`waitForBoard` 谓词过严（要求合并后 `[0][1]===0`），新块随机落在 `[0][1]`，实测棋盘 `4,2,0,0` 合法；② F3：`e2e/lib/docker.ts appContainers()` 只按 `managed=true`+`id` 过滤，而模板预览容器同样带 `hh.app.id=templateId`，被误判为应用容器（返回 `hh-tpl-*`）；③ F4：用例开头 `getTemplatePreview(refresh=false)` 期望 RUNNING，但该 worker 新建模板尚未 ensure（返回 STOPPED） | ① 谓词放宽为 `value[0][0] === 4`（保留 tiles=2、score=4、localStorage 断言）；② `appContainers` 增加 `hh.app.kind=app` 过滤 + `hh-app-` 名前缀兜底；③ beforeAll 预热 `waitForTemplatePreviewRunning`；F4/S1/S5/F10/F8 开头改为 `waitForTemplatePreviewRunning`（先 ensure）与 worker 重启稳健；④ helper 的 ensure 语义缺陷在 attempt4 暴露后修复。日志 `07-run-attempt2.log`、错误上下文 `07-attempt2-error-contexts/` |
+| attempt3 | 18:32–18:36 | beforeAll 失败 | 来源应用容器内 `npm ci` 报 `ECONNRESET`（`registry.npmjs.org/yallist/-/yallist-3.1.1.tgz`）→ `hh-app-*` Exited(1)；`createApp` 返回后 `waitForPreviewRunning` 重试仍失败。根因：Windows 系统代理指向 `127.0.0.1:7890` 但代理进程未运行，Docker Desktop 将容器出网转发到失效代理（容器内 HTTPS TLS reset；HTTP 返回 `container connecting via static system HTTP proxy http://127.0.0.1:7890 ... actively refused`）；宿主机 Node 直连 npmjs 200 | 环境修复（非产品代码）：在宿主 `127.0.0.1:7890` 启动最小 HTTP CONNECT 正向代理 `e2e/.artifacts/env-proxy-7890.mjs`（PID 48236，仅回环监听、直连外网）→ 容器内 `registry.npmjs.org/-/ping`、`yallist-3.1.1.tgz` 均 200、`npm install yallist` 成功。日志 `07-run-attempt3.log` |
+| attempt4 | 18:45–18:50 | 卡在 beforeAll，被 lead 中止 | `waitForTemplatePreviewRunning` 只轮询 `refresh=false`、从不 ensure：新模板无行/STOPPED 永远 STOPPED，直到 beforeAll 900s 超时（后端日志每秒 `GET .../preview?refresh=false` 返回 STOPPED，无容器/无行） | 测试 helper 修复（`e2e/lib/api.ts`）：语义改为「必要时 ensure 并等待 RUNNING」——首次先 `refresh=true` ensure；`STARTING` 后只读轮询 `refresh=false`；`ERROR` 时 `A020012/A020013` 立即失败、`B020001/B020005` 等有界 ensure（最多 4 次）；`STOPPED` 重新 ensure（有界）；`A020011/A020008` 立即抛出；网络错误不计 ensure 次数、继续重试到超时。日志 `07-run-attempt4.log` |
+| attempt5（run1） | 18:51:06–18:53:24 | **10 passed / 0 failed / 0 skipped（2.3m）** | — | 连续通过第 1 次；模板 `2136414587325894657`、端口 20996。日志 `07-run-pass1.log` |
+| attempt6（run2） | 18:53:51–18:56:07 | **10 passed / 0 failed / 0 skipped（2.3m，`duration=136766.787ms`）** | — | 连续通过第 2 次（最终结果）；模板 `2136415257399513089`、端口 20995。日志 `e2e/.artifacts/07-run.log`（= `07-run-pass2.log`） |
+
+补充：`e2e/lib/docker.ts` 的 `runDocker` 在 run1 后显式 `stdio: ['ignore','pipe','pipe']`，避免 `docker inspect` 对已删除容器输出的 `Error: no such object` 泄漏到控制台（run1 日志中该行是 A020012 用例容器已移除的噪声，非断言失败）；run2 使用最终代码复跑通过。**07 未发现后端/前端实现缺陷**；`A020002` 竞态属既有并发保护（设计预期），测试侧重试处理。

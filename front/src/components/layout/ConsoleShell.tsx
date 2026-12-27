@@ -14,7 +14,10 @@ const NAV_ITEMS = [
     label: '应用工坊',
     testId: 'nav-apps',
     icon: LayoutGrid,
-    match: (pathname: string) => pathname === '/console/apps' || pathname.startsWith('/console/apps/'),
+    match: (pathname: string) =>
+      pathname === '/console/apps' ||
+      pathname.startsWith('/console/apps/') ||
+      pathname.startsWith('/console/templates'),
   },
   {
     href: '/console/models',

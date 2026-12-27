@@ -7,6 +7,7 @@ export interface ModelConfigVO {
   endpointUrl: string;
   modelName: string;
   enabled: boolean;
+  supportsVision?: boolean;
   createTime: string;
   updateTime: string;
 }
@@ -17,6 +18,7 @@ export interface ModelConfigPayload {
   apiKey?: string;
   endpointUrl: string;
   modelName: string;
+  supportsVision?: boolean;
 }
 
 export async function listModelConfigs() {

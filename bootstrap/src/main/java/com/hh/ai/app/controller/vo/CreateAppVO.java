@@ -33,6 +33,8 @@ public class CreateAppVO {
 
     private String template;
 
+    private String templateName;
+
     private String versionId;
 
     private Integer versionNo;

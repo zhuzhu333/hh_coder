@@ -21,6 +21,13 @@ export class ApiError extends Error {
 export const API_TIMEOUT_MS = 30_000;
 /** Long-running endpoints (container ensure / version switch / app creation). */
 export const LONG_TIMEOUT_MS = 180_000;
+/**
+ * Template / experience app creation (`POST /apps` with `templateId`): the
+ * backend may run a full synchronous `ensurePreview` (docker run + npm ci +
+ * health check, ~360-390s worst case), so creation gets a longer budget than
+ * the other long-running endpoints.
+ */
+export const CREATE_APP_TIMEOUT_MS = 480_000;
 
 const client = axios.create({
   baseURL: '/api/hh',

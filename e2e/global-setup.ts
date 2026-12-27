@@ -7,6 +7,8 @@
  *  - E2E_SKIP_CONNECTIVITY_TEST=1：跳过模型连通性测试（仅调试用；默认执行）。
  *  - E2E_FRONT_SCRIPT=start|dev：覆盖前端启动脚本（默认 .next/BUILD_ID 存在时 start，否则 dev）。
  *  - HH_WORKSPACE_BASE_DIR / HH_SKILL_BASE_DIR / E2E_*_URL：与 lib/env.ts 一致。
+ *  - HH_APP_TEMPLATE_PREVIEW_IDLE_TTL / HH_APP_TEMPLATE_PREVIEW_MAX_COUNT：模板预览空闲回收/LRU 上限；
+ *    仅透传给由本脚本启动的后端（缺省不注入，沿用后端默认 PT30M / 4；外部已运行后端时复用、env 不生效）。
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -37,6 +39,23 @@ interface StartedProcess {
 
 const PIDS_PATH = path.join(ARTIFACTS_DIR, 'pids.json');
 const ENV_PATH = path.join(ARTIFACTS_DIR, 'env.json');
+
+/**
+ * 模板预览生命周期参数（设计 §4.5）：仅透传给「由 globalSetup 启动的后端」；
+ * 未设置时不注入（后端沿用 application.yaml 默认值 PT30M / 4，不改变既有默认行为）。
+ * 若 9090 已有外部后端在运行（复用分支），这些 env 不生效——需要短 TTL/LRU 专项时先停掉外部后端，
+ * 或由外部后端启动时自行设置对应环境变量。
+ */
+const TEMPLATE_PREVIEW_ENV_KEYS = ['HH_APP_TEMPLATE_PREVIEW_IDLE_TTL', 'HH_APP_TEMPLATE_PREVIEW_MAX_COUNT'] as const;
+
+function templatePreviewEnvSummary(): Record<string, string | null> {
+  const summary: Record<string, string | null> = {};
+  for (const key of TEMPLATE_PREVIEW_ENV_KEYS) {
+    const value = process.env[key];
+    summary[key] = value !== undefined && value !== '' ? value : null;
+  }
+  return summary;
+}
 
 function ensureDirs(): void {
   for (const dir of [ARTIFACTS_DIR, LOGS_DIR, WORKSPACE_DIR]) {
@@ -224,6 +243,12 @@ async function main(): Promise<void> {
           DB_PORT: process.env.DB_PORT || '5432',
           REDIS_HOST: process.env.REDIS_HOST || '127.0.0.1',
           REDIS_PORT: process.env.REDIS_PORT || '6379',
+          // 模板体验预览生命周期参数（可选；有默认值，不改变既有默认行为；仅当由 globalSetup 启动后端时生效）
+          ...TEMPLATE_PREVIEW_ENV_KEYS.reduce<Record<string, string>>((acc, key) => {
+            const value = process.env[key];
+            if (value !== undefined && value !== '') acc[key] = value;
+            return acc;
+          }, {}),
         },
         logPath,
       }),
@@ -320,6 +345,8 @@ async function main(): Promise<void> {
     frontScript: fs.existsSync(path.join(REPO_ROOT, 'front', '.next', 'BUILD_ID')) ? 'start' : 'dev',
     adminModelId,
     connectivity,
+    templatePreviewEnv: templatePreviewEnvSummary(),
+    templatePreviewEnvApplied: started.some((item) => item.name === 'backend'),
     startedBySetup: started.map((item) => ({ name: item.name, pid: item.pid, logPath: item.logPath })),
   };
   fs.writeFileSync(ENV_PATH, JSON.stringify(info, null, 2), 'utf8');

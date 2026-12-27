@@ -17,9 +17,11 @@
 package com.hh.ai.user.config;
 
 import cn.dev33.satoken.exception.NotLoginException;
+import com.hh.ai.app.enums.AppErrorCode;
 import com.hh.ai.framework.convention.Result;
 import com.hh.ai.framework.errorcode.BaseErrorCode;
 import com.hh.ai.framework.exception.AbstractException;
+import com.hh.ai.framework.exception.ClientException;
 import com.hh.ai.framework.web.Results;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -28,6 +30,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
+import org.springframework.web.multipart.MultipartException;
 
 /**
  * 全局异常处理器
@@ -67,6 +71,25 @@ public class GlobalExceptionHandler {
                 .body(new Result<Void>()
                         .setCode("A000401")
                         .setMessage("登录已失效，请重新登录"));
+    }
+
+    /**
+     * 上传请求体超过 multipart 限制（默认 50MB）时由 Servlet 容器在进入 Controller 前抛出，
+     * controller 级 {@code @ExceptionHandler} 捕获不到；这里统一映射为图片上传接口的
+     * {@code A020008} 契约，避免落到通用 {@code B000001}。5MB 图片上限仍由
+     * {@code AppAttachmentService} 校验并返回同样的错误码与文案。
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public Result<Void> handleMaxUploadSize(MaxUploadSizeExceededException ex) {
+        log.warn("Upload request exceeded multipart limit: {}", ex.getMessage());
+        return Results.failure(new ClientException("单张图片不能超过 5MB。", AppErrorCode.APP_INVALID_REQUEST));
+    }
+
+    /** 非法/损坏的 multipart 请求统一按上传失败返回，不暴露容器细节。 */
+    @ExceptionHandler(MultipartException.class)
+    public Result<Void> handleMultipart(MultipartException ex) {
+        log.warn("Malformed multipart request: {}", ex.getMessage());
+        return Results.failure(new ClientException("图片上传失败，请重试", AppErrorCode.APP_INVALID_REQUEST));
     }
 
     /**

@@ -18,11 +18,14 @@ package com.hh.ai.app.controller;
 
 import com.hh.ai.app.controller.vo.ActivateVersionVO;
 import com.hh.ai.app.controller.vo.AppVersionVO;
+import com.hh.ai.app.controller.vo.DeleteVersionVO;
 import com.hh.ai.app.service.AppService;
+import com.hh.ai.app.service.AppVersionDeletionService;
 import com.hh.ai.app.service.AppVersionService;
 import com.hh.ai.framework.convention.Result;
 import com.hh.ai.framework.web.Results;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -31,7 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.List;
 
 /**
- * Application version list and activation (rollback / switch) endpoints.
+ * Application version list, activation (rollback / switch) and deletion endpoints.
  */
 @RestController
 @RequiredArgsConstructor
@@ -39,6 +42,7 @@ public class AppVersionController {
 
     private final AppService appService;
     private final AppVersionService versionService;
+    private final AppVersionDeletionService deletionService;
 
     @GetMapping("/apps/{appId}/versions")
     public Result<List<AppVersionVO>> list(@PathVariable String appId) {
@@ -49,5 +53,15 @@ public class AppVersionController {
     @PostMapping("/apps/{appId}/versions/{versionId}/activate")
     public Result<ActivateVersionVO> activate(@PathVariable String appId, @PathVariable String versionId) {
         return Results.success(appService.activateVersion(appId, versionId));
+    }
+
+    /**
+     * Deletes a non-active version; remaining versions are renumbered to {@code 0..N-1} and
+     * the still-active version id is kept. Ownership is verified before any deletion work.
+     */
+    @DeleteMapping("/apps/{appId}/versions/{versionId}")
+    public Result<DeleteVersionVO> delete(@PathVariable String appId, @PathVariable String versionId) {
+        var room = appService.requireOwnedApp(appId);
+        return Results.success(deletionService.deleteVersion(room, versionId));
     }
 }

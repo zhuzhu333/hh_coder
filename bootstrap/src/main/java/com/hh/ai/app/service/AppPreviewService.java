@@ -30,6 +30,7 @@ import com.hh.ai.app.enums.AppEventType;
 import com.hh.ai.app.enums.AppRunStatus;
 import com.hh.ai.app.model.BuildResult;
 import com.hh.ai.app.model.ConsoleResult;
+import com.hh.ai.app.model.ScreenshotCapture;
 import com.hh.ai.app.runtime.AppRuntimeClient;
 import com.hh.ai.app.runtime.ContainerSpec;
 import com.hh.ai.app.runtime.ExecResult;
@@ -52,6 +53,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
@@ -60,6 +62,7 @@ import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -92,6 +95,7 @@ public class AppPreviewService {
     private final WorkspaceProperties workspaceProperties;
     private final AppProperties properties;
     private final AppEventService eventService;
+    private final AppPreviewPortAllocator portAllocator;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(1))
@@ -105,7 +109,8 @@ public class AppPreviewService {
                              ChatRoomMapper chatRoomMapper,
                              WorkspaceProperties workspaceProperties,
                              AppProperties properties,
-                             AppEventService eventService) {
+                             AppEventService eventService,
+                             AppPreviewPortAllocator portAllocator) {
         this.runtime = runtime;
         this.previewMapper = previewMapper;
         this.runMapper = runMapper;
@@ -113,6 +118,7 @@ public class AppPreviewService {
         this.workspaceProperties = workspaceProperties;
         this.properties = properties;
         this.eventService = eventService;
+        this.portAllocator = portAllocator;
     }
 
     // ------------------------------------------------------------------
@@ -377,16 +383,15 @@ public class AppPreviewService {
             return new BuildResult(false, -1, AppSanitizer.sanitizeAndTruncate(message, BUILD_OUTPUT_LIMIT),
                     false, System.currentTimeMillis() - start);
         }
-        String containerName = containerName(appId);
-        ExecResult result = runtime.exec(containerName,
-                List.of("su", "node", "-s", "/bin/sh", "-c", "cd /app && npm run build"),
-                properties.getBuildTimeout());
+        String command = "cd /app && " + inContainerTimeout("npm run build", properties.getBuildTimeout());
+        ExecResult result = execToolCommand(appId, userId, command, properties.getBuildTimeout());
         String output = AppSanitizer.sanitizeAndTruncate(result.output(), BUILD_OUTPUT_LIMIT);
-        boolean ok = result.ok();
-        if (result.timedOut()) {
+        boolean timedOut = isTimeoutResult(result);
+        boolean ok = result.ok() && !timedOut;
+        if (timedOut) {
             output = "构建超时（超过 " + properties.getBuildTimeout().toSeconds() + " 秒）\n" + output;
         }
-        return new BuildResult(ok, result.exitCode(), output, result.timedOut(),
+        return new BuildResult(ok, result.exitCode(), output, timedOut,
                 System.currentTimeMillis() - start);
     }
 
@@ -401,18 +406,17 @@ public class AppPreviewService {
             return new ConsoleResult(false, AppSanitizer.oneLine(message, 300), null,
                     List.of(), List.of(), List.of(), System.currentTimeMillis() - start);
         }
-        String containerName = containerName(appId);
         Duration timeout = properties.getToolTimeout().compareTo(Duration.ofSeconds(60)) > 0
                 ? properties.getToolTimeout()
                 : Duration.ofSeconds(60);
-        ExecResult result = runtime.exec(containerName,
-                List.of("su", "node", "-s", "/bin/sh", "-c",
-                        "node /opt/app-runtime/console-check.mjs http://127.0.0.1:" + CONTAINER_PORT + "/ --json"),
-                timeout);
+        String command = "HH_HARD_TIMEOUT_MS=" + scriptHardTimeoutMillis(timeout) + " "
+                + inContainerTimeout("node /opt/app-runtime/console-check.mjs http://127.0.0.1:"
+                        + CONTAINER_PORT + "/ --json", timeout);
+        ExecResult result = execToolCommand(appId, userId, command, timeout);
         String output = result.output() == null ? "" : result.output();
         JsonNode node = extractJson(output);
         if (node == null) {
-            String message = result.timedOut()
+            String message = isTimeoutResult(result)
                     ? "控制台检查超时"
                     : "控制台检查未返回有效结果：" + AppSanitizer.oneLine(output, 240);
             return new ConsoleResult(false, AppSanitizer.sanitizeAndTruncate(message, 300), null,
@@ -437,40 +441,161 @@ public class AppPreviewService {
      * Captures a screenshot inside the runtime container and copies it into a host artifact
      * directory that is outside the application root (never exposed to the preview).
      *
+     * <p>The screenshot is written into a temporary directory under the bind-mounted
+     * application root ({@code /app/.hh-screenshots}) so the host can read it straight from
+     * the mount. This avoids {@code docker cp} for container files: on Docker Desktop for
+     * Windows it can fail with a spurious {@code mkdirat app/node_modules: file exists}
+     * error when the source container has nested bind/volume mounts. The temporary file is
+     * moved into the artifact directory and removed immediately, and the directory is
+     * excluded from snapshots and workspace listings as a safety net.
+     *
      * @return relative artifact path, e.g. {@code artifacts/screenshot-desktop-172....png}
      */
     public String screenshot(String appId, String userId, String device) {
+        return captureScreenshot(appId, userId, device).path();
+    }
+
+    /**
+     * Captures a screenshot inside the runtime container, copies it into the host artifact
+     * directory and returns both the relative artifact path and the PNG bytes. The bytes let
+     * the builder agent actually see the rendered page instead of only receiving a path.
+     *
+     * @return relative artifact path plus raw PNG bytes
+     */
+    public ScreenshotCapture captureScreenshot(String appId, String userId, String device) {
         ensurePreview(appId, userId, null);
         String normalizedDevice = "mobile".equalsIgnoreCase(device) ? "mobile" : "desktop";
         int width = "mobile".equals(normalizedDevice) ? 390 : 1280;
         int height = "mobile".equals(normalizedDevice) ? 844 : 800;
-        String containerTmp = "/tmp/hh-shot-" + UUID.randomUUID() + ".png";
-        ExecResult result = runtime.exec(containerName(appId),
-                List.of("su", "node", "-s", "/bin/sh", "-c",
-                        "node /opt/app-runtime/screenshot.mjs http://127.0.0.1:" + CONTAINER_PORT + "/ "
-                                + containerTmp + " --width=" + width + " --height=" + height),
-                properties.getToolTimeout());
+        String token = UUID.randomUUID().toString().replace("-", "");
+        String containerTmpDir = CONTAINER_APP_ROOT + "/.hh-screenshots";
+        String containerTmp = containerTmpDir + "/" + token + ".png";
+        Duration timeout = properties.getToolTimeout();
+        String command = "mkdir -p " + containerTmpDir + " && HH_HARD_TIMEOUT_MS="
+                + scriptHardTimeoutMillis(timeout) + " "
+                + inContainerTimeout("node /opt/app-runtime/screenshot.mjs http://127.0.0.1:"
+                        + CONTAINER_PORT + "/ " + containerTmp + " --width=" + width + " --height=" + height,
+                        timeout);
+        ExecResult result = execToolCommand(appId, userId, command, timeout);
         JsonNode node = extractJson(result.output() == null ? "" : result.output());
         if (result.timedOut() || node == null || !node.path("ok").asBoolean(false)) {
+            boolean timedOut = isTimeoutResult(result);
             String detail = node != null && node.path("error").isTextual()
                     ? node.path("error").asText()
-                    : (result.timedOut() ? "截图超时" : "截图脚本未返回有效结果");
+                    : (timedOut ? "截图超时" : "截图脚本未返回有效结果");
             throw new ServiceException("应用截图失败：" + AppSanitizer.oneLine(detail, 200),
                     AppErrorCode.APP_RUNTIME_UNAVAILABLE);
         }
         String fileName = "screenshot-" + normalizedDevice + "-" + Instant.now().toEpochMilli() + ".png";
         Path hostDir = artifactsDir(userId, appId);
         Path hostFile = hostDir.resolve(fileName);
+        Path appRoot = appRoot(userId, appId).toAbsolutePath().normalize();
+        Path stagedDir = appRoot.resolve(".hh-screenshots").normalize();
+        Path stagedFile = stagedDir.resolve(token + ".png").normalize();
         try {
             Files.createDirectories(hostDir);
+            boolean copied = false;
+            if (stagedFile.startsWith(appRoot) && Files.isRegularFile(stagedFile)) {
+                Files.copy(stagedFile, hostFile, StandardCopyOption.REPLACE_EXISTING);
+                copied = true;
+            }
+            if (!copied) {
+                // Fallback for runtimes where the bind mount is not directly visible host-side.
+                copied = runtime.copyFromContainer(containerName(appId), containerTmp, hostFile);
+            }
+            if (!copied) {
+                throw new ServiceException("应用截图复制失败", AppErrorCode.APP_RUNTIME_UNAVAILABLE);
+            }
         } catch (IOException ex) {
-            throw new ServiceException("创建截图产物目录失败", ex, AppErrorCode.APP_INTERNAL_ERROR);
+            throw new ServiceException("保存应用截图失败", ex, AppErrorCode.APP_INTERNAL_ERROR);
+        } finally {
+            try {
+                Files.deleteIfExists(stagedFile);
+                if (Files.isDirectory(stagedDir)) {
+                    try (var children = Files.list(stagedDir)) {
+                        if (children.findAny().isEmpty()) {
+                            Files.deleteIfExists(stagedDir);
+                        }
+                    }
+                }
+            } catch (IOException ignored) {
+                // best-effort cleanup; .hh-screenshots is excluded from snapshots and listings
+            }
         }
-        boolean copied = runtime.copyFromContainer(containerName(appId), containerTmp, hostFile);
-        if (!copied) {
-            throw new ServiceException("应用截图复制失败", AppErrorCode.APP_RUNTIME_UNAVAILABLE);
+        byte[] bytes;
+        try {
+            bytes = Files.readAllBytes(hostFile);
+        } catch (IOException ex) {
+            throw new ServiceException("读取应用截图失败", ex, AppErrorCode.APP_INTERNAL_ERROR);
         }
-        return AppConstants.ARTIFACTS_DIR + "/" + fileName;
+        return new ScreenshotCapture(AppConstants.ARTIFACTS_DIR + "/" + fileName, bytes);
+    }
+
+    /**
+     * Executes a platform script/build inside the runtime container with a container-side
+     * watchdog. If the host-side exec timed out (only the docker CLI was killed) or the
+     * container reports fork exhaustion, the container is recycled once and the command is
+     * retried so leftover Chromium/zombie processes cannot permanently wedge the app.
+     */
+    private ExecResult execToolCommand(String appId, String userId, String command, Duration timeout) {
+        ExecResult result = execToolOnce(appId, command, timeout);
+        if (!isForkExhausted(result.output()) && !result.timedOut()) {
+            return result;
+        }
+        log.warn("App runtime tool execution needs container recovery. appId={}, timedOut={}, forkExhausted={}",
+                appId, result.timedOut(), isForkExhausted(result.output()));
+        try {
+            recycleRuntimeContainer(appId, userId);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to recycle app runtime container after tool failure. appId={}", appId, ex);
+            return result;
+        }
+        return execToolOnce(appId, command, timeout);
+    }
+
+    private ExecResult execToolOnce(String appId, String command, Duration timeout) {
+        return runtime.exec(containerName(appId),
+                List.of("su", "node", "-s", "/bin/sh", "-c", command), timeout);
+    }
+
+    private void recycleRuntimeContainer(String appId, String userId) {
+        synchronized (previewLocks.computeIfAbsent(appId, ignored -> new Object())) {
+            String name = containerName(appId);
+            log.warn("Recycling app runtime container. appId={}, name={}", appId, name);
+            if (runtime.containerExists(name)) {
+                runtime.removeContainer(name);
+            }
+            doEnsurePreview(appId, userId, null);
+        }
+    }
+
+    /**
+     * Wraps a container command in GNU timeout so an in-container watchdog always terminates
+     * the process group (including Chromium children), even if the host-side docker exec
+     * client is killed or the backend restarts. Leaves a small buffer for the host timeout.
+     */
+    static String inContainerTimeout(String command, Duration hostTimeout) {
+        long seconds = Math.max(5L, hostTimeout.toSeconds() - 10L);
+        return "timeout --signal=TERM --kill-after=3 " + seconds + "s " + command;
+    }
+
+    /** Script-level hard deadline, slightly before the container timeout, in milliseconds. */
+    static long scriptHardTimeoutMillis(Duration hostTimeout) {
+        return Math.max(3000L, hostTimeout.toMillis() - 20_000L);
+    }
+
+    static boolean isForkExhausted(String output) {
+        if (output == null || output.isEmpty()) {
+            return false;
+        }
+        String lower = output.toLowerCase(Locale.ROOT);
+        return lower.contains("cannot create child process")
+                || lower.contains("cannot fork")
+                || lower.contains("resource temporarily unavailable");
+    }
+
+    private static boolean isTimeoutResult(ExecResult result) {
+        return result.timedOut() || result.exitCode() == 124 || result.exitCode() == 137;
     }
 
     // ------------------------------------------------------------------
@@ -485,11 +610,6 @@ public class AppPreviewService {
                 existing.setContainerName(containerName(appId));
                 changed = true;
             }
-            if (existing.getHostPort() == null) {
-                existing.setHostPort(allocatePort(appId));
-                existing.setPreviewUrl(buildPreviewUrl(existing.getHostPort()));
-                changed = true;
-            }
             if (!StringUtils.hasText(existing.getProvider())) {
                 existing.setProvider(AppConstants.PREVIEW_PROVIDER_DOCKER);
                 changed = true;
@@ -498,55 +618,60 @@ public class AppPreviewService {
                 existing.setStatus(AppConstants.PREVIEW_STATUS_STOPPED);
                 changed = true;
             }
+            if (existing.getHostPort() == null) {
+                // Reserve a port through the shared allocator (it also avoids template preview
+                // ports). The reservation is released once the row is persisted, or when the
+                // update fails and the port never became visible in the table.
+                int port = portAllocator.allocateForApp();
+                try {
+                    existing.setHostPort(port);
+                    existing.setPreviewUrl(buildPreviewUrl(appId, port));
+                    existing.setUpdateTime(new Date());
+                    previewMapper.updateById(existing);
+                    portAllocator.release(port);
+                } catch (RuntimeException ex) {
+                    portAllocator.release(port);
+                    AppPreviewDO reread = previewMapper.selectById(appId);
+                    if (reread != null && reread.getHostPort() != null) {
+                        return reread;
+                    }
+                    throw ex;
+                }
+                return existing;
+            }
             if (changed) {
                 existing.setUpdateTime(new Date());
                 previewMapper.updateById(existing);
             }
             return existing;
         }
-        int port = allocatePort(appId);
+        int port = portAllocator.allocateForApp();
         Date now = new Date();
         AppPreviewDO created = AppPreviewDO.builder()
                 .roomId(appId)
                 .provider(AppConstants.PREVIEW_PROVIDER_DOCKER)
                 .containerName(containerName(appId))
                 .hostPort(port)
-                .previewUrl(buildPreviewUrl(port))
+                .previewUrl(buildPreviewUrl(appId, port))
                 .status(AppConstants.PREVIEW_STATUS_STOPPED)
                 .createTime(now)
                 .updateTime(now)
                 .build();
         try {
             previewMapper.insert(created);
+            portAllocator.release(port);
             return created;
         } catch (DuplicateKeyException ex) {
+            portAllocator.release(port);
             AppPreviewDO raced = previewMapper.selectById(appId);
             if (raced != null) {
                 return raced;
             }
             throw ex;
+        } catch (RuntimeException ex) {
+            portAllocator.release(port);
+            throw ex;
         }
-    }
-
-    private int allocatePort(String appId) {
-        Set<Integer> used = new HashSet<>();
-        for (AppPreviewDO preview : previewMapper.selectList(null)) {
-            if (preview.getHostPort() != null) {
-                used.add(preview.getHostPort());
-            }
-        }
-        int min = Math.max(1, properties.getPreviewPortMin());
-        int max = Math.max(min, properties.getPreviewPortMax());
-        for (int port = min; port <= max; port++) {
-            if (used.contains(port)) {
-                continue;
-            }
-            if (runtime.isPortFree(port)) {
-                return port;
-            }
-        }
-        throw new ServiceException("没有可用的预览端口（范围 " + min + "-" + max + "），请检查端口占用或配置",
-                AppErrorCode.APP_RUNTIME_UNAVAILABLE);
     }
 
     private void createContainer(AppPreviewDO preview, String appId, String userId, Path appRoot) {
@@ -570,6 +695,7 @@ public class AppPreviewService {
                 .cpuCount(properties.getCpuCount())
                 .pidsLimit(properties.getPidsLimit())
                 .hmrPort(preview.getHostPort())
+                .hmrEnabled(properties.previewHmrEnabled())
                 .egressMode(properties.getEgressMode())
                 .extraEnv(extraEnv)
                 .capAdd(capAdd)
@@ -632,7 +758,7 @@ public class AppPreviewService {
         try {
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("status", status);
-            payload.put("url", preview.getPreviewUrl());
+            payload.put("url", previewUrlFor(preview));
             payload.put("port", preview.getHostPort());
             if (StringUtils.hasText(error)) {
                 payload.put("error", error);
@@ -644,11 +770,8 @@ public class AppPreviewService {
         }
     }
 
-    private String buildPreviewUrl(int port) {
-        String host = StringUtils.hasText(properties.getPreviewHost())
-                ? properties.getPreviewHost().trim()
-                : HEALTH_HOST;
-        return "http://" + host + ":" + port;
+    private String buildPreviewUrl(String appId, int port) {
+        return properties.previewUrl(appId, port);
     }
 
     private String containerName(String appId) {
@@ -734,11 +857,23 @@ public class AppPreviewService {
         return builder.toString();
     }
 
-    public AppPreviewVO toVO(AppPreviewDO preview, String activeVersionId) {
-        String url = preview.getPreviewUrl();
-        if (!StringUtils.hasText(url) && preview.getHostPort() != null) {
-            url = buildPreviewUrl(preview.getHostPort());
+    /**
+     * 按当前配置动态计算预览地址：有宿主端口时始终由 {@link AppProperties#previewUrl(String, int)}
+     * 生成（配置 URL 模板即返回公网地址，否则返回本地地址），不依赖历史 {@code preview_url}；
+     * 仅当端口缺失时回退到持久化字段。
+     */
+    public String previewUrlFor(AppPreviewDO preview) {
+        if (preview == null) {
+            return null;
         }
+        if (preview.getHostPort() != null) {
+            return buildPreviewUrl(preview.getRoomId(), preview.getHostPort());
+        }
+        return preview.getPreviewUrl();
+    }
+
+    public AppPreviewVO toVO(AppPreviewDO preview, String activeVersionId) {
+        String url = previewUrlFor(preview);
         return AppPreviewVO.builder()
                 .status(StringUtils.hasText(preview.getStatus())
                         ? preview.getStatus() : AppConstants.PREVIEW_STATUS_STOPPED)
@@ -805,6 +940,40 @@ public class AppPreviewService {
         return runMapper.selectActiveByRoom(appId);
     }
 
+    /**
+     * Stops the app runtime container before the host application root directory is moved
+     * aside or replaced (version restore / switch).
+     *
+     * <p>The container bind-mounts {@code output}. While it is running, Docker Desktop keeps
+     * the host directory in use, so Windows refuses to rename it ({@code AccessDeniedException}).
+     * Stopping the container first releases that handle; the next {@code ensurePreview}
+     * starts the container again against the replaced directory. Unlike
+     * {@link #stopIfRunning(String)} this method does not swallow a stop failure, because
+     * continuing would leave the directory locked and fail in a confusing way.</p>
+     */
+    public void stopForAppRootReplace(String appId) {
+        AppPreviewDO preview = previewMapper.selectById(appId);
+        if (preview == null) {
+            return;
+        }
+        String name = StringUtils.hasText(preview.getContainerName())
+                ? preview.getContainerName()
+                : containerName(appId);
+        try {
+            if (runtime.containerExists(name) && runtime.isRunning(name)) {
+                runtime.stopContainer(name);
+            }
+        } catch (RuntimeException ex) {
+            throw new ServiceException("停止应用预览容器失败，无法替换应用目录："
+                    + AppSanitizer.oneLine(ex.getMessage() == null ? "未知错误" : ex.getMessage(), 160),
+                    ex, AppErrorCode.APP_SNAPSHOT_FAILED);
+        }
+        preview.setStatus(AppConstants.PREVIEW_STATUS_STOPPED);
+        preview.setUpdateTime(new Date());
+        previewMapper.updateById(preview);
+        cleanupEmptyNodeModulesMountPoint(appId);
+    }
+
     /** Helper used by the recovery runner: stop the container for a deleted app, if any. */
     public void stopIfRunning(String appId) {
         AppPreviewDO preview = previewMapper.selectById(appId);
@@ -822,6 +991,28 @@ public class AppPreviewService {
             cleanupEmptyNodeModulesMountPoint(appId);
         } catch (RuntimeException ex) {
             log.warn("Failed to stop preview for appId={}", appId, ex);
+        }
+    }
+
+    /**
+     * Best-effort removal of all runtime resources owned by an application being deleted:
+     * its container and its named {@code node_modules} volume. Failures are logged and do not
+     * abort deletion; database/workspace cleanup still proceeds.
+     */
+    public void removeAppRuntime(String appId) {
+        AppPreviewDO preview = previewMapper.selectById(appId);
+        String name = preview == null || !StringUtils.hasText(preview.getContainerName())
+                ? containerName(appId)
+                : preview.getContainerName();
+        try {
+            runtime.removeContainer(name);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to remove app container during deletion. appId={}, name={}", appId, name, ex);
+        }
+        try {
+            runtime.removeVolume(volumeName(appId));
+        } catch (RuntimeException ex) {
+            log.warn("Failed to remove app dependency volume during deletion. appId={}", appId, ex);
         }
     }
 
@@ -845,6 +1036,7 @@ public class AppPreviewService {
                 .cpuCount(properties.getCpuCount())
                 .pidsLimit(properties.getPidsLimit())
                 .hmrPort(port)
+                .hmrEnabled(properties.previewHmrEnabled())
                 .egressMode(properties.getEgressMode())
                 .extraEnv(extraEnv)
                 .capAdd(capAdd)

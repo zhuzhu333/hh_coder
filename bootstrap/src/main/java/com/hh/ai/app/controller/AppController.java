@@ -17,11 +17,14 @@
 package com.hh.ai.app.controller;
 
 import com.hh.ai.app.controller.request.CreateAppRequest;
+import com.hh.ai.app.controller.request.UpdateAppRequest;
 import com.hh.ai.app.controller.vo.AppDetailVO;
 import com.hh.ai.app.controller.vo.AppPreviewVO;
 import com.hh.ai.app.controller.vo.AppSummaryVO;
 import com.hh.ai.app.controller.vo.CreateAppVO;
 import com.hh.ai.app.service.AppService;
+import com.hh.ai.app.service.AppDeletionService;
+import com.hh.ai.chat.dao.entity.ChatRoomDO;
 import com.hh.ai.chat.controller.vo.ChatMessageVO;
 import com.hh.ai.framework.convention.Result;
 import com.hh.ai.framework.web.Results;
@@ -29,6 +32,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
@@ -43,6 +47,7 @@ import java.util.List;
 public class AppController {
 
     private final AppService appService;
+    private final AppDeletionService deletionService;
 
     @PostMapping("/apps")
     public Result<CreateAppVO> create(@RequestBody(required = false) CreateAppRequest request) {
@@ -57,6 +62,19 @@ public class AppController {
     @GetMapping("/apps/{appId}")
     public Result<AppDetailVO> detail(@PathVariable String appId) {
         return Results.success(appService.getAppDetail(appId));
+    }
+
+    @PatchMapping("/apps/{appId}")
+    public Result<AppDetailVO> update(@PathVariable String appId,
+                                     @RequestBody(required = false) UpdateAppRequest request) {
+        return Results.success(appService.updateApp(appId, request));
+    }
+
+    @DeleteMapping("/apps/{appId}")
+    public Result<Void> delete(@PathVariable String appId) {
+        ChatRoomDO room = appService.requireOwnedApp(appId);
+        deletionService.deleteApp(room);
+        return Results.success();
     }
 
     @GetMapping("/apps/{appId}/messages")

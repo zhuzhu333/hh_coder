@@ -53,7 +53,7 @@ public class WorkspaceServiceImpl implements WorkspaceService {
     private static final String APP_NOTES_FILE = ".app-notes.json";
 
     private static final Set<String> APP_IGNORED_DIRECTORIES = Set.of(
-            "node_modules", ".vite", "dist", ".git", "coverage", ".turbo", ".next");
+            "node_modules", ".vite", "dist", ".git", "coverage", ".turbo", ".next", ".hh-screenshots");
 
     private static final int APP_FILE_TEXT_PREVIEW_LIMIT = 2 * 1024 * 1024;
 

@@ -62,16 +62,20 @@ hh:
     preview-port-min: ${HH_APP_PREVIEW_PORT_MIN:20000}
     preview-port-max: ${HH_APP_PREVIEW_PORT_MAX:20999}
     preview-host: ${HH_APP_PREVIEW_HOST:}
+    preview-url-template: ${HH_APP_PREVIEW_URL_TEMPLATE:}
+    preview-hmr-mode: ${HH_APP_PREVIEW_HMR_MODE:auto}
+    preview-gateway-token: ${HH_APP_PREVIEW_GATEWAY_TOKEN:}
     egress-mode: ${HH_APP_EGRESS_MODE:public}
     container-idle-ttl: ${HH_APP_CONTAINER_IDLE_TTL:PT30M}
     container-start-timeout: ${HH_APP_CONTAINER_START_TIMEOUT:PT60S}
     npm-install-timeout: ${HH_APP_NPM_INSTALL_TIMEOUT:PT300S}
     memory-mb: ${HH_APP_MEMORY_MB:2048}
     cpu-count: ${HH_APP_CPU_COUNT:2}
-    pids-limit: ${HH_APP_PIDS_LIMIT:256}
-    run-timeout: ${HH_APP_RUN_TIMEOUT:PT15M}
+    pids-limit: ${HH_APP_PIDS_LIMIT:1024}
+    run-timeout: ${HH_APP_RUN_TIMEOUT:PT30M}
     max-repair-rounds: ${HH_APP_MAX_REPAIR_ROUNDS:3}
-    max-tool-calls: ${HH_APP_MAX_TOOL_CALLS:120}
+    max-tool-calls: ${HH_APP_MAX_TOOL_CALLS:300}
+    max-agent-iters: ${HH_APP_MAX_AGENT_ITERS:300}
     tool-timeout: ${HH_APP_TOOL_TIMEOUT:PT120S}
     build-timeout: ${HH_APP_BUILD_TIMEOUT:PT180S}
     version-keep-count: ${HH_APP_VERSION_KEEP_COUNT:50}
@@ -80,6 +84,8 @@ hh:
     snapshot-dir: ${HH_APP_SNAPSHOT_DIR:}
     docker-command: ${HH_APP_DOCKER_COMMAND:docker}
     cleanup-interval: ${HH_APP_CLEANUP_INTERVAL:PT1M}
+    template-preview-idle-ttl: ${HH_APP_TEMPLATE_PREVIEW_IDLE_TTL:PT30M}
+    template-preview-max-count: ${HH_APP_TEMPLATE_PREVIEW_MAX_COUNT:4}
 # =========================================================================
 # 自定义 Sandbox 配置（自己写的 @ConfigurationProperties 读取）
 # =========================================================================

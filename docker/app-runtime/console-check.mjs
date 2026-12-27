@@ -292,6 +292,18 @@ async function runCheck(url, viewport) {
 }
 
 const args = parseArgs(process.argv.slice(2))
+// Hard watchdog: emit valid JSON and exit even if page/browser teardown hangs. The
+// container wrapper (GNU timeout) terminates the whole process group as a backstop.
+const hardTimeoutMs = Number.parseInt(process.env.HH_HARD_TIMEOUT_MS || '', 10) || 100000
+setTimeout(() => {
+  printResult({
+    ok: false,
+    url: args.url || '',
+    durationMs: hardTimeoutMs,
+    error: `hard timeout after ${hardTimeoutMs}ms`,
+  })
+  process.exit(0)
+}, hardTimeoutMs).unref()
 runCheck(args.url, { width: args.width, height: args.height })
   .then((result) => {
     printResult(result)

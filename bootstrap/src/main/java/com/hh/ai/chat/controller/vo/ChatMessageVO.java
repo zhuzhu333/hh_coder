@@ -16,10 +16,13 @@
  */
 package com.hh.ai.chat.controller.vo;
 
+import com.hh.ai.app.controller.vo.AppAttachmentVO;
+import com.hh.ai.app.controller.vo.AppCapabilitySnapshot;
 import lombok.Builder;
 import lombok.Data;
 
 import java.util.Date;
+import java.util.List;
 
 @Data
 @Builder
@@ -42,6 +45,15 @@ public class ChatMessageVO {
     private String toolEvents;
 
     private String runId;
+
+    /** Build conversation id (filled by the app messages endpoint). */
+    private String conversationId;
+
+    /** Uploaded images attached to this message; null when none. */
+    private List<AppAttachmentVO> attachments;
+
+    /** Skill / MCP mounts used by this message's run; null when none. */
+    private AppCapabilitySnapshot capabilities;
 
     private Date createTime;
 }

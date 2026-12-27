@@ -149,6 +149,22 @@ public class DockerCliRuntimeClient implements AppRuntimeClient {
     }
 
     @Override
+    public void removeVolume(String volumeName) {
+        if (!isValidContainerName(volumeName)) {
+            return;
+        }
+        ProcessRunner.ProcessResult result = runDocker(List.of("volume", "rm", "-f", volumeName), CONTROL_TIMEOUT);
+        if (!result.ok()) {
+            String output = result.output();
+            String lower = output == null ? "" : output.toLowerCase(Locale.ROOT);
+            if (!lower.contains("no such volume")) {
+                throw new ServiceException(describeFailure("删除应用依赖卷", result));
+            }
+        }
+        log.debug("Removed app volume {}", volumeName);
+    }
+
+    @Override
     public void restartContainer(String containerName) {
         requireContainerName(containerName, "重启");
         ProcessRunner.ProcessResult result = runDocker(List.of("restart", containerName), startTimeout());
@@ -160,8 +176,23 @@ public class DockerCliRuntimeClient implements AppRuntimeClient {
 
     @Override
     public List<String> listManagedContainers() {
-        ProcessRunner.ProcessResult result = runDocker(
-                List.of("ps", "-a", "--filter", "label=hh.app.managed=true", "--format", "{{.Names}}"), PROBE_TIMEOUT);
+        return listManagedContainers(null);
+    }
+
+    @Override
+    public List<String> listManagedContainers(String kind) {
+        List<String> dockerArgs = new ArrayList<>();
+        dockerArgs.add("ps");
+        dockerArgs.add("-a");
+        dockerArgs.add("--filter");
+        dockerArgs.add("label=hh.app.managed=true");
+        if (!isBlank(kind)) {
+            dockerArgs.add("--filter");
+            dockerArgs.add("label=hh.app.kind=" + kind.trim());
+        }
+        dockerArgs.add("--format");
+        dockerArgs.add("{{.Names}}");
+        ProcessRunner.ProcessResult result = runDocker(dockerArgs, PROBE_TIMEOUT);
         if (!result.ok()) {
             log.warn("Failed to list managed app containers: {}", sanitizeOutput(result.output()));
             return List.of();

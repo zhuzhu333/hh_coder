@@ -17,6 +17,7 @@
 package com.hh.ai.app.runtime;
 
 import com.hh.ai.app.config.AppProperties;
+import com.hh.ai.app.enums.AppConstants;
 import com.hh.ai.framework.exception.ServiceException;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -33,9 +34,11 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -51,6 +54,8 @@ import static org.assertj.core.api.Assertions.catchThrowable;
 class DockerCliRuntimeClientTest {
 
     private static final String TEST_IMAGE = "redis:7-alpine";
+    private static final boolean WINDOWS =
+            System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
 
     @TempDir
     Path tempDir;
@@ -122,6 +127,8 @@ class DockerCliRuntimeClientTest {
         // 非法名字的幂等操作不抛异常
         client.stopContainer("-evil");
         client.removeContainer("-evil");
+        client.removeVolume("-evil");
+        client.removeVolume(null);
 
         ExecResult execResult = client.exec("-evil", List.of("echo", "x"), Duration.ofSeconds(1));
         assertThat(execResult.ok()).isFalse();
@@ -145,6 +152,49 @@ class DockerCliRuntimeClientTest {
             freePort = probe.getLocalPort();
         }
         assertThat(client.isPortFree(freePort)).isTrue();
+    }
+
+    @Test
+    void listManagedContainersByKindBuildsFilterAndParsesNames() throws Exception {
+        FakeDocker fakeDocker = writeFakeDocker(
+                "hh-tpl-111111111111\nhh-app-222222222222\nhh-app-222222222222\nbad name\n-evil\n", 0);
+        AppProperties fakeProperties = new AppProperties();
+        fakeProperties.setDockerCommand(fakeDocker.script().toString());
+        DockerCliRuntimeClient fakeClient = new DockerCliRuntimeClient(fakeProperties);
+
+        List<String> templates = fakeClient.listManagedContainers(AppConstants.TEMPLATE_PREVIEW_KIND);
+
+        // 仅保留合法容器名，去重且保持出现顺序
+        assertThat(templates).containsExactly("hh-tpl-111111111111", "hh-app-222222222222");
+        assertThat(fakeDocker.args()).isEqualTo("ps -a --filter label=hh.app.managed=true"
+                + " --filter label=hh.app.kind=template-preview --format {{.Names}}");
+
+        // 无参 / null / 空白 kind 都不追加类型过滤，兼容既有调用
+        assertThat(fakeClient.listManagedContainers())
+                .containsExactly("hh-tpl-111111111111", "hh-app-222222222222");
+        assertThat(fakeDocker.args()).isEqualTo("ps -a --filter label=hh.app.managed=true --format {{.Names}}");
+
+        fakeClient.listManagedContainers(null);
+        assertThat(fakeDocker.args()).isEqualTo("ps -a --filter label=hh.app.managed=true --format {{.Names}}");
+
+        fakeClient.listManagedContainers("   ");
+        assertThat(fakeDocker.args()).isEqualTo("ps -a --filter label=hh.app.managed=true --format {{.Names}}");
+
+        fakeClient.listManagedContainers("  app  ");
+        assertThat(fakeDocker.args()).isEqualTo("ps -a --filter label=hh.app.managed=true"
+                + " --filter label=hh.app.kind=app --format {{.Names}}");
+    }
+
+    @Test
+    void listManagedContainersByKindReturnsEmptyWhenDockerFails() throws Exception {
+        FakeDocker fakeDocker = writeFakeDocker("", 1);
+        AppProperties fakeProperties = new AppProperties();
+        fakeProperties.setDockerCommand(fakeDocker.script().toString());
+        DockerCliRuntimeClient fakeClient = new DockerCliRuntimeClient(fakeProperties);
+
+        assertThat(fakeClient.listManagedContainers(AppConstants.TEMPLATE_PREVIEW_KIND)).isEmpty();
+        assertThat(fakeDocker.args()).isEqualTo("ps -a --filter label=hh.app.managed=true"
+                + " --filter label=hh.app.kind=template-preview --format {{.Names}}");
     }
 
     // ------------------------------------------------------------------
@@ -227,14 +277,17 @@ class DockerCliRuntimeClientTest {
 
             // 校验 Docker 实际生效的资源限制 / 标签 / cap-add / 挂载
             String inspect = docker("inspect", "--format",
-                    "{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.HostConfig.PidsLimit}}"
+                    "{{.HostConfig.Memory}}|{{.HostConfig.NanoCpus}}|{{.HostConfig.PidsLimit}}|{{.HostConfig.Init}}"
                             + "|{{json .HostConfig.CapAdd}}|{{json .Config.Labels}}",
                     name);
-            assertThat(inspect).contains("268435456|1000000000|128|"); // 256m / 1.0 cpu / pids 128
+            assertThat(inspect).contains("268435456|1000000000|128|true|"); // 256m / 1.0 cpu / pids 128 / init
             assertThat(inspect).contains("NET_ADMIN");
             assertThat(inspect).contains("\"hh.app.managed\":\"true\"");
             assertThat(inspect).contains("\"hh.app.id\":\"it-" + suffix + "\"");
             assertThat(inspect).contains("\"hh.app.user\":\"user-it\"");
+            assertThat(inspect).contains("\"hh.app.kind\":\"app\"");
+            assertThat(client.listManagedContainers(AppConstants.APP_KIND)).contains(name);
+            assertThat(client.listManagedContainers(AppConstants.TEMPLATE_PREVIEW_KIND)).doesNotContain(name);
 
             String mounts = docker("inspect", "--format", "{{json .Mounts}}", name);
             assertThat(mounts).contains("\"Destination\":\"/app\"")
@@ -326,6 +379,77 @@ class DockerCliRuntimeClientTest {
     }
 
     @Test
+    void realContainerKindFilterSeparatesTemplatePreviewFromApps() throws Exception {
+        Assumptions.assumeTrue(client.dockerAvailable(), "Docker daemon is not available");
+        Assumptions.assumeTrue(imageAvailable(TEST_IMAGE), "Test image " + TEST_IMAGE + " is not available locally");
+
+        String suffix = shortId();
+        String appName = "hh-app-kind-" + suffix;
+        String tplName = "hh-tpl-kind-" + suffix;
+        String appVolume = appName + "-modules";
+        String tplVolume = tplName + "-modules";
+        Path appRoot = Files.createDirectories(tempDir.resolve("kind-filter-root"));
+
+        try {
+            client.createContainer(ContainerSpec.builder()
+                    .containerName(appName)
+                    .image(TEST_IMAGE)
+                    .appId("kind-app-" + suffix)
+                    .userId("user-kind")
+                    .kind(AppConstants.APP_KIND)
+                    .hostPort(findFreePreviewPort(client))
+                    .containerPort(6379)
+                    .appRoot(appRoot)
+                    .nodeModulesVolume(appVolume)
+                    .memoryMb(128)
+                    .cpuCount(0.5)
+                    .pidsLimit(64)
+                    .build());
+            // 应用容器已绑定端口，再分配模板端口必然不同
+            int tplPort = findFreePreviewPort(client);
+            client.createContainer(ContainerSpec.builder()
+                    .containerName(tplName)
+                    .image(TEST_IMAGE)
+                    .appId("kind-tpl-" + suffix)
+                    .userId("user-kind")
+                    .kind(AppConstants.TEMPLATE_PREVIEW_KIND)
+                    .hostPort(tplPort)
+                    .containerPort(6379)
+                    .appRoot(appRoot)
+                    .nodeModulesVolume(tplVolume)
+                    .memoryMb(128)
+                    .cpuCount(0.5)
+                    .pidsLimit(64)
+                    .build());
+
+            assertThat(client.listManagedContainers(AppConstants.TEMPLATE_PREVIEW_KIND))
+                    .contains(tplName).doesNotContain(appName);
+            assertThat(client.listManagedContainers(AppConstants.APP_KIND))
+                    .contains(appName).doesNotContain(tplName);
+            assertThat(client.listManagedContainers()).contains(appName, tplName);
+            assertThat(client.listManagedContainers(null)).contains(appName, tplName);
+
+            String inspect = docker("inspect", "--format", "{{json .Config.Labels}}", tplName);
+            assertThat(inspect).contains("\"hh.app.managed\":\"true\"")
+                    .contains("\"hh.app.id\":\"kind-tpl-" + suffix + "\"")
+                    .contains("\"hh.app.user\":\"user-kind\"")
+                    .contains("\"hh.app.kind\":\"template-preview\"");
+        } finally {
+            for (String name : List.of(appName, tplName)) {
+                try {
+                    client.removeContainer(name);
+                } catch (RuntimeException ignored) {
+                    // best effort
+                }
+            }
+            for (String volume : List.of(appVolume, tplVolume)) {
+                new ProcessRunner().run(
+                        List.of(properties.getDockerCommand(), "volume", "rm", "-f", volume), Duration.ofSeconds(15));
+            }
+        }
+    }
+
+    @Test
     void createContainerFailureWithInvalidImageIsReadableAndSanitized() throws Exception {
         Assumptions.assumeTrue(client.dockerAvailable(), "Docker daemon is not available");
         String name = "hh-app-badimg-" + shortId();
@@ -364,6 +488,54 @@ class DockerCliRuntimeClientTest {
 
     private static String shortId() {
         return UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+    }
+
+    private record FakeDocker(Path script, Path argsFile) {
+
+        String args() throws IOException {
+            return Files.readString(argsFile, StandardCharsets.UTF_8).replaceAll("\\s+", " ").trim();
+        }
+    }
+
+    /**
+     * 写入一个假的 docker 可执行脚本：对 {@code ps} 记录收到的参数并输出给定容器名，
+     * 其余子命令返回 9。用于在无真实 Docker 时断言过滤参数与解析行为。
+     */
+    private FakeDocker writeFakeDocker(String output, int exitCode) throws IOException {
+        String token = shortId();
+        Path argsFile = tempDir.resolve("docker-args-" + token + ".txt");
+        List<String> lines = new ArrayList<>();
+        for (String line : output.split("\n", -1)) {
+            if (!line.isEmpty()) {
+                lines.add(line);
+            }
+        }
+        Path script;
+        if (WINDOWS) {
+            script = tempDir.resolve("fake-docker-" + token + ".cmd");
+            StringBuilder sb = new StringBuilder();
+            sb.append("@echo off\r\n");
+            sb.append("if not \"%1\"==\"ps\" exit /b 9\r\n");
+            sb.append("echo %* > \"").append(argsFile.toAbsolutePath()).append("\"\r\n");
+            for (String line : lines) {
+                sb.append("echo ").append(line).append("\r\n");
+            }
+            sb.append("exit /b ").append(exitCode).append("\r\n");
+            Files.writeString(script, sb.toString(), StandardCharsets.US_ASCII);
+        } else {
+            script = tempDir.resolve("fake-docker-" + token + ".sh");
+            StringBuilder sb = new StringBuilder();
+            sb.append("#!/bin/sh\n");
+            sb.append("[ \"$1\" = \"ps\" ] || exit 9\n");
+            sb.append("printf '%s\\n' \"$@\" > '").append(argsFile.toAbsolutePath()).append("'\n");
+            for (String line : lines) {
+                sb.append("printf '%s\\n' '").append(line).append("'\n");
+            }
+            sb.append("exit ").append(exitCode).append("\n");
+            Files.writeString(script, sb.toString(), StandardCharsets.UTF_8);
+            Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwxr-xr-x"));
+        }
+        return new FakeDocker(script, argsFile);
     }
 
     private boolean imageAvailable(String image) {

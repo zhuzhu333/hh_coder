@@ -23,6 +23,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.util.Date;
+import java.util.List;
 
 @Data
 @Builder
@@ -37,6 +38,9 @@ public class AppRunVO {
     private String appId;
 
     private String prompt;
+
+    /** Build conversation the run belongs to (optional, may be null for legacy runs). */
+    private String conversationId;
 
     private String status;
 
@@ -53,6 +57,12 @@ public class AppRunVO {
     private String errorMessage;
 
     private String modelName;
+
+    /** Uploaded image attachment snapshots of this run; null when the run had no images. */
+    private List<AppAttachmentVO> attachments;
+
+    /** Skill / MCP capability snapshot of this run; null when nothing was mounted. */
+    private AppCapabilitySnapshot capabilities;
 
     private VerifyResult verification;
 

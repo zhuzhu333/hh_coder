@@ -81,6 +81,13 @@ public interface AppRuntimeClient {
     void removeContainer(String containerName);
 
     /**
+     * 强制删除命名卷（不存在时幂等不抛）。
+     *
+     * @param volumeName 卷名
+     */
+    void removeVolume(String volumeName);
+
+    /**
      * 重启容器（已停止容器会被启动）。
      *
      * @param containerName 容器名
@@ -88,11 +95,21 @@ public interface AppRuntimeClient {
     void restartContainer(String containerName);
 
     /**
-     * 列出带 {@code hh.app.managed=true} 标签的容器名。
+     * 列出带 {@code hh.app.managed=true} 且（kind 非空时）{@code hh.app.kind={kind}} 标签的容器名。
+     *
+     * @param kind 受管资源类型；为 null 或空白时表示不按类型过滤
+     * @return 容器名列表；Docker 不可用时返回空列表
+     */
+    List<String> listManagedContainers(String kind);
+
+    /**
+     * 兼容既有调用：等价于 {@code listManagedContainers(null)}。
      *
      * @return 容器名列表；Docker 不可用时返回空列表
      */
-    List<String> listManagedContainers();
+    default List<String> listManagedContainers() {
+        return listManagedContainers(null);
+    }
 
     /**
      * 创建并启动容器（{@code docker run -d}）；若同名容器已存在会先删除再创建。

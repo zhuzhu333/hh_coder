@@ -44,21 +44,28 @@ import java.sql.Statement;
 @Order(0)
 public class AppSchemaInitializer implements ApplicationRunner, Ordered {
 
-    private static final String MIGRATION_SCRIPT = "sql/2026-12-24-app-studio.sql";
+    private static final String[] MIGRATION_SCRIPTS = {
+            "sql/2026-12-24-app-studio.sql",
+            "sql/2026-12-25-app-template.sql",
+            "sql/2026-12-25-app-template-preview.sql",
+            "sql/2026-12-25-model-vision.sql",
+            "sql/2026-12-26-app-conversation.sql",
+            "sql/2026-12-26-app-composer.sql"
+    };
 
     private final DataSource dataSource;
 
     @Override
     public void run(ApplicationArguments args) {
-        try {
-            ClassPathResource resource = new ClassPathResource(MIGRATION_SCRIPT);
-            String sql = StreamUtils.copyToString(resource.getInputStream(), StandardCharsets.UTF_8);
-            try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+        try (Connection connection = dataSource.getConnection(); Statement statement = connection.createStatement()) {
+            for (String script : MIGRATION_SCRIPTS) {
+                ClassPathResource resource = new ClassPathResource(script);
+                String sql = StreamUtils.copyToString(resource.getInputStream(), StandardCharsets.UTF_8);
                 statement.execute(sql);
+                log.info("App Studio schema migration applied. script={}", script);
             }
-            log.info("App Studio schema migration applied. script={}", MIGRATION_SCRIPT);
         } catch (Exception ex) {
-            throw new IllegalStateException("Failed to apply App Studio schema migration: " + MIGRATION_SCRIPT, ex);
+            throw new IllegalStateException("Failed to apply App Studio schema migration", ex);
         }
     }
 
