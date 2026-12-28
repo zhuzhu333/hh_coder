@@ -28,6 +28,7 @@ import com.hh.ai.agent.skill.dao.entity.SkillPackageDO;
 import com.hh.ai.agent.skill.dao.mapper.SkillPackageMapper;
 import com.hh.ai.config.SkillCenterProperties;
 import com.hh.ai.config.WorkspaceProperties;
+import com.hh.ai.config.sandbox.RoomScopedAgentStateStore;
 import com.hh.ai.config.sandbox.SandboxConfiguration;
 import com.hh.ai.config.sandbox.SafeSandboxBackedFilesystem;
 import com.hh.ai.framework.exception.ClientException;
@@ -40,6 +41,7 @@ import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.filesystem.spec.SandboxFilesystemSpec;
+import io.agentscope.harness.agent.memory.compaction.CompactionConfig;
 import io.agentscope.harness.agent.middleware.HarnessSkillMiddleware;
 import io.agentscope.harness.agent.middleware.SandboxLifecycleMiddleware;
 import io.agentscope.harness.agent.sandbox.SandboxContext;
@@ -152,7 +154,7 @@ public class AgentBuilder {
 
         SandboxFilesystemSpec filesystemSpec = sandboxConfiguration.dockerFilesystemSpec(outputPath);
         SafeSandboxBackedFilesystem filesystem = new SafeSandboxBackedFilesystem();
-        SandboxRuntime sandboxRuntime = createSandboxRuntime(agent, workspacePath, filesystemSpec, filesystem);
+        SandboxRuntime sandboxRuntime = createSandboxRuntime(agent, roomId, workspacePath, filesystemSpec, filesystem);
         HarnessAgent.Builder harnessBuilder = HarnessAgent.builder()
                 .agentId(agent.getId())
                 .name(agent.getName())
@@ -193,19 +195,42 @@ public class AgentBuilder {
         if (!skillNames.isEmpty()) {
             harnessBuilder.enableSkills(skillNames.toArray(String[]::new));
         }
+        harnessBuilder.compaction(compactionConfig());
         HarnessAgent harnessAgent = harnessBuilder.build();
         attachSandboxRuntime(harnessAgent, sandboxRuntime);
         wireSkillPrestage(harnessAgent, sandboxRuntime.middleware());
         return harnessAgent;
     }
 
+    /**
+     * App Studio agents compact only after 200 tool calls (or when the framework's original
+     * token-pressure threshold fires, whichever comes first). AgentScope only evaluates a
+     * custom {@link io.agentscope.harness.agent.memory.compaction.ConversationCompactionStrategy}
+     * when the message-count gate is open, so triggerMessages(1) is a sentinel that lets the
+     * strategy veto compaction below the tool-call threshold. triggerTokens(0) keeps the
+     * framework's default dynamic token threshold and token estimator unchanged.
+     */
+    private CompactionConfig compactionConfig() {
+        return CompactionConfig.builder()
+                .triggerMessages(1)
+                .triggerTokens(0)
+                .strategy(new ToolCallThresholdCompactionStrategy(
+                        ToolCallThresholdCompactionStrategy.TOOL_CALL_THRESHOLD))
+                .build();
+    }
+
     private SandboxRuntime createSandboxRuntime(
             AgentDO agent,
+            String roomId,
             Path workspacePath,
             SandboxFilesystemSpec filesystemSpec,
             SafeSandboxBackedFilesystem filesystem) {
         SandboxContext sandboxContext = filesystemSpec.toSandboxContext(workspacePath);
-        SessionSandboxStateStore sandboxStateStore = new SessionSandboxStateStore(agentStateStore, agent.getId());
+        // Scope the sandbox state slot by roomId: AgentScope's isolation scope alone is
+        // user-scoped by default, which would let every app of a user share one sandbox
+        // container name while mounting different output directories.
+        SessionSandboxStateStore sandboxStateStore = new SessionSandboxStateStore(
+                new RoomScopedAgentStateStore(agentStateStore, roomId), agent.getId());
         SandboxExecutionGuard executionGuard = filesystemSpec.getExecutionGuard() != null
                 ? filesystemSpec.getExecutionGuard()
                 : SandboxExecutionGuard.noop();

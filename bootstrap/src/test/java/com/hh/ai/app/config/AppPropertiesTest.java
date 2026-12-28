@@ -49,10 +49,10 @@ class AppPropertiesTest {
         assertThat(properties.getMemoryMb()).isEqualTo(2048);
         assertThat(properties.getCpuCount()).isEqualTo(2.0d);
         assertThat(properties.getPidsLimit()).isEqualTo(1024);
-        assertThat(properties.getRunTimeout()).isEqualTo(Duration.ofMinutes(30));
+        assertThat(properties.getRunTimeout()).isEqualTo(Duration.ofMinutes(60));
         assertThat(properties.getMaxRepairRounds()).isEqualTo(3);
-        assertThat(properties.getMaxToolCalls()).isEqualTo(300);
-        assertThat(properties.getMaxAgentIters()).isEqualTo(300);
+        assertThat(properties.getMaxToolCalls()).isEqualTo(500);
+        assertThat(properties.getMaxAgentIters()).isEqualTo(500);
         assertThat(properties.getToolTimeout()).isEqualTo(Duration.ofSeconds(120));
         assertThat(properties.getBuildTimeout()).isEqualTo(Duration.ofSeconds(180));
         assertThat(properties.getVersionKeepCount()).isEqualTo(50);
@@ -114,7 +114,7 @@ class AppPropertiesTest {
         // 未覆盖的字段保持默认值
         assertThat(properties.getTemplate()).isEqualTo("vite-react-ts");
         assertThat(properties.getRuntimeImage()).isEqualTo("hh-coder-app-runtime:local");
-        assertThat(properties.getRunTimeout()).isEqualTo(Duration.ofMinutes(30));
+        assertThat(properties.getRunTimeout()).isEqualTo(Duration.ofMinutes(60));
         assertThat(properties.getBuildTimeout()).isEqualTo(Duration.ofSeconds(180));
         assertThat(properties.getPidsLimit()).isEqualTo(1024);
         assertThat(properties.getVersionKeepCount()).isEqualTo(50);

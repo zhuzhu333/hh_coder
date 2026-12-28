@@ -25,7 +25,7 @@
 | T3 | 后端基础设施：`AppProperties`、`DockerCliRuntimeClient`、`AppSnapshotSupport` 及单元测试 | backend-infra | `bootstrap/src/main/java/com/hh/ai/app/config/AppProperties.java`, `bootstrap/src/main/java/com/hh/ai/app/runtime/**`, `bootstrap/src/main/java/com/hh/ai/app/support/**`, 对应测试 | - |
 | T4 | 脚本化模型 + E2E fixtures + Playwright + CI + 安全/出网测试脚本 | e2e | `e2e/**`, `.github/workflows/**`, `scripts/**` | T0/T1/T2 |
 | T5 | 后端单元/集成测试补全（状态机/协调器/版本/工具/权限/重启收敛） | backend-tests | `bootstrap/src/test/java/com/hh/ai/app/**`（T3 之外） | T0 完成后 |
-| T6 | README-LOCAL、验收证据、已知限制、未执行项 | docs | `README-LOCAL.md`, `docs/acceptance/**` | T0–T5 |
+| T6 | README、验收证据、已知限制、未执行项 | docs | `README.md`, `docs/acceptance/**` | T0–T5 |
 
 ## 3. 后端契约（T0 产出，T1/T4 依赖）
 
@@ -237,4 +237,4 @@ type AppRunEvent = {
 - frontend：`front/**`。
 - runtime：`docker/app-runtime/**`、`bootstrap/src/main/resources/app-template/**`。
 - e2e：`e2e/**`、`.github/workflows/**`、`scripts/**`（不修改 `docker-compose.yml`；如需回环绑定由 lead 修改）。
-- docs：`README-LOCAL.md`、`docs/acceptance/**`。
+- docs：`README.md`、`docs/acceptance/**`。

@@ -1,7 +1,9 @@
-# hh_coder 本地启动说明（M1 · 应用工坊 App Studio）
+# hh_coder 启动与使用说明（M1 · 应用工坊 App Studio）
 
 本仓库当前基线：JDK 25 + Docker 内的 PostgreSQL 17 + Redis 7（由 MySQL 迁移为 PostgreSQL）+ 平台前端 Next.js（App Router）。
 M1 新增「应用工坊」：用户登录后直接一句话创建应用，内置构建 Agent 在真实后台沙箱中生成 **Vite + React + TypeScript** 应用，应用在**每应用一个常驻 Node Docker 运行时容器**中运行，并通过**固定宿主端口**（默认 `20000–20999`）的独立 origin iframe 预览；每次成功修改保存为不可变版本，可切换/回滚。
+
+> 本文件面向所有开发者，只描述通用配置与操作。仅对当前开发机有效的本机路径、代理、私有域名等配置保存在本地 `LOCAL-SETUP.md`（已加入 `.gitignore`，不随仓库提交）；请勿把本机路径、私有域名或令牌写回本文件。
 
 **体验模板（模板体验 / 模板预览）**：可先不创建应用就试玩已保存的「应用模板」——首页点击模板卡片进入 `/console/templates/{templateId}` 体验页，后端按模板快照按需启动**每模板共享**的 `hh-tpl-{templateId}` 预览容器，在独立 origin iframe 中展示模板应用；体验过程不创建应用/工作区/版本/消息；点击「使用此模板」才走 `POST /apps { templateId }` 创建独立应用。设计与需求见 `docs/体验模板体验应用模块设计.md`、`docs/体验模板功能点设计.md`，操作步骤与限制见本文 §6.1/§8/§9。
 
@@ -18,13 +20,15 @@ M1 新增「应用工坊」：用户登录后直接一句话创建应用，内�
 
 ## 1. 环境要求
 
-| 组件 | 位置 / 版本 |
+| 组件 | 要求 |
 | --- | --- |
-| JDK | `D:\java\jdk`（Temurin 25.0.5.1，`pom.xml` 保持 `release=25`） |
-| Maven | `D:\tools\maven\apache-maven-3.9.16\bin\mvn.cmd` |
+| JDK | JDK 25（`pom.xml` 保持 `release=25`，推荐 Temurin 25） |
+| Maven | Maven 3.9+ |
 | Node.js | v24+（平台前端与 e2e 使用 Node 24） |
 | Docker Desktop | 需先启动，WSL 引擎运行中（应用运行时容器、AgentScope Python 工具沙箱都通过 `docker` CLI 调用） |
 | 浏览器 | Chrome/Edge（平台前端与预览 iframe）；E2E 使用 Playwright 自带 Chromium |
+
+本机安装路径与带绝对路径的启动命令保存在本地 `LOCAL-SETUP.md`（不入库）。
 
 ## 2. 启动数据库与 Redis
 
@@ -53,7 +57,7 @@ docker compose up -d --wait
 docker build -t hh-coder-app-runtime:local docker/app-runtime
 ```
 
-- Dockerfile 位于 `docker/app-runtime/Dockerfile`；默认基础镜像为 `public.ecr.aws/docker/library/node:24-bookworm-slim`（本地已有；也可 `--build-arg BASE_IMAGE=node:24-bookworm-slim`）。
+- Dockerfile 位于 `docker/app-runtime/Dockerfile`；默认基础镜像为 `public.ecr.aws/docker/library/node:24-bookworm-slim`（也可 `--build-arg BASE_IMAGE=node:24-bookworm-slim`）。
 - Dockerfile 的 apt 步骤会自动探测 Debian 镜像源速度并选择较快的源；也可显式指定：
   ```powershell
   docker build --build-arg APT_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/debian -t hh-coder-app-runtime:local docker/app-runtime
@@ -69,14 +73,15 @@ docker build -t hh-coder-app-runtime:local docker/app-runtime
 ## 4. 启动后端
 
 ```powershell
-$env:JAVA_HOME = 'D:\java\jdk'
-$env:PATH = "D:\java\jdk\bin;D:\tools\maven\apache-maven-3.9.16\bin;$env:PATH"
+# 先确保 JAVA_HOME 指向 JDK 25，并把 JDK/Maven 的 bin 加入 PATH
 mvn -DskipTests package
-D:\java\jdk\bin\java.exe -jar bootstrap\target\bootstrap-1.0-SNAPSHOT.jar
+java -jar bootstrap\target\bootstrap-1.0-SNAPSHOT.jar
 ```
 
 - 后端地址：`http://127.0.0.1:9090/api/hh`（默认只监听 `127.0.0.1`，由平台前端同源代理访问）
 - 启动时自动执行：SQL 迁移（`AppSchemaInitializer`）→ 中断 run 收敛（非终态 run 标记 `FAILED/SERVER_RESTARTED` 并恢复激活版本文件）→ 预览状态与 Docker 容器对账（`AppRecoveryRunner`）
+- AgentScope Python 工具沙箱状态按应用/房间隔离（`room/{roomId}/...`）：每个应用一个 `agentscope-sandbox-<uuid>`，同一用户的不同应用可并发运行；删除应用/聊天室时同步清理对应房间的沙箱状态。
+- AgentScope 自动上下文压缩（compaction）触发条件：当前上下文中的工具调用次数达到 **200 次**（按 `ToolUseBlock` 计数）或估算 token 达到默认动态阈值（沿用 AgentScope 默认 token 估算与 `contextWindow - 20000` 规则），不再使用默认的“50 条消息”触发；实现见 `ToolCallThresholdCompactionStrategy` 与 `AgentBuilder.compactionConfig`。
 - 连接信息可通过环境变量覆盖：`DB_HOST` / `DB_PORT` / `DB_NAME` / `DB_USERNAME` / `DB_PASSWORD`、`REDIS_HOST` / `REDIS_PORT` / `REDIS_PASSWORD` / `REDIS_DATABASE`
 - 应用工坊配置（`application.yaml` 的 `hh.app.*`，均可用环境变量覆盖）：
   - `HH_APP_RUNTIME_IMAGE`（默认 `hh-coder-app-runtime:local`）
@@ -86,7 +91,7 @@ D:\java\jdk\bin\java.exe -jar bootstrap\target\bootstrap-1.0-SNAPSHOT.jar
   - `HH_APP_PREVIEW_HMR_MODE`（默认 `auto`）：`auto` 表示本地模式开启 HMR、公网模式关闭；`on`/`off` 显式覆盖。
   - `HH_APP_PREVIEW_GATEWAY_TOKEN`（默认空）：内部预览目标查询接口与本地预览网关之间的共享令牌；公网模式必填。接口 `GET /api/hh/internal/preview-target/{id}` 仅接受回环来源且令牌一致（常量时间比较）的请求，否则返回 403。
   - `HH_APP_CONTAINER_IDLE_TTL`（默认 `PT30M`）、`HH_APP_CONTAINER_START_TIMEOUT`（`PT60S`）、`HH_APP_NPM_INSTALL_TIMEOUT`（`PT300S`）
-- `HH_APP_RUN_TIMEOUT`（`PT30M`）、`HH_APP_MAX_REPAIR_ROUNDS`（3）、`HH_APP_MAX_TOOL_CALLS`（300）、`HH_APP_MAX_AGENT_ITERS`（300）、`HH_APP_TOOL_TIMEOUT`（`PT120S`）、`HH_APP_BUILD_TIMEOUT`（`PT180S`）
+- `HH_APP_RUN_TIMEOUT`（`PT60M`）、`HH_APP_MAX_REPAIR_ROUNDS`（3）、`HH_APP_MAX_TOOL_CALLS`（500）、`HH_APP_MAX_AGENT_ITERS`（500）、`HH_APP_TOOL_TIMEOUT`（`PT120S`）、`HH_APP_BUILD_TIMEOUT`（`PT180S`）
 - `HH_APP_MEMORY_MB`（2048）、`HH_APP_CPU_COUNT`（2）、`HH_APP_PIDS_LIMIT`（1024）、`HH_APP_MAX_CONCURRENT_RUNS`（2）
   - `HH_APP_EGRESS_MODE`（默认 `public`；`off` 可关闭容器出网防火墙，不推荐）
   - `HH_APP_SNAPSHOT_DIR`（默认空 → `{hh.workspace.base-dir}/_app_versions`）、`HH_APP_DOCKER_COMMAND`（默认 `docker`）
@@ -97,7 +102,7 @@ D:\java\jdk\bin\java.exe -jar bootstrap\target\bootstrap-1.0-SNAPSHOT.jar
     - 端口分配与既有应用预览共享同一分配器：应用从 `preview-port-min` 向上、模板从 `preview-port-max` 向下，分配时合并 `t_app_preview` ∪ `t_app_template_preview` ∪ 进程内预留并跳过 OS 占用端口，避免冲突；模板预览端口持久化后不因重启/重建更换。
     - 模板预览资源（与应用预览/用户应用隔离）：容器 `hh-tpl-{templateId}`（labels：`hh.app.managed=true`、`hh.app.id={templateId}`、`hh.app.user={ownerUserId}`、`hh.app.kind=template-preview`）、依赖卷 `hh-tpl-{templateId}-modules`、预览工作区 `{workspace}/_template_previews/{templateId}/output`；模板快照 `{workspace}/_app_versions/_templates/{userId}/{templateId}.tar.gz` 与缩略图 `{workspace}/_app_templates/{userId}/{templateId}/thumbnail.png` **只读**（体验/清理/删除来源应用都不修改或删除）。
     - 后端启动时 `AppRecoveryRunner` 在应用预览对账之后追加模板预览对账：只处理 `hh.app.kind=template-preview`/`hh-tpl-*` 容器与 `_template_previews` 工作区，绝不触碰 `hh-app-*` 应用容器；不自动启动模板预览。
-  - 工作目录/技能目录保持 `HH_WORKSPACE_BASE_DIR`（默认 `D:/orca/hh_coder/workspace`）、`HH_SKILL_BASE_DIR`（默认 `D:/orca/hh_coder/testskill`）
+  - 工作目录/技能目录由 `HH_WORKSPACE_BASE_DIR`、`HH_SKILL_BASE_DIR` 指定（`application.yaml` 中的默认值沿用了开发机路径，其他机器请显式设置为仓库下的 `workspace` / `testskill` 或任意本地目录）
 
 ## 5. 启动平台前端（Next.js）
 
@@ -108,7 +113,7 @@ npm run dev        # 或生产模式：npm run build; npm run start
 ```
 
 - 访问 `http://127.0.0.1:3000/`，初始账号 `admin / admin`
-- **通过公网域名访问时**：若前端以 `npm run dev` 运行，Next.js dev 默认只允许 `127.0.0.1` 来源访问 `/_next/*` 与 HMR WebSocket，公网域名会被 403/502 拒绝，表现为登录页能打开但点击登录无反应（React 未水合，表单退化为 GET 并把账号密码拼到 URL）。启动前设置 `HH_PLATFORM_DEV_ORIGINS`（逗号分隔、不带协议，如 `HH_PLATFORM_DEV_ORIGINS=hhmain.example.com`）后重启 `npm run dev`；公网长期使用建议改为 `npm run build; npm run start`（生产模式无 dev origin 限制）。
+- **通过公网域名访问时**：若前端以 `npm run dev` 运行，Next.js dev 默认只允许 `127.0.0.1` 来源访问 `/_next/*` 与 HMR WebSocket，公网域名会被 403/502 拒绝，表现为登录页能打开但点击登录无反应（React 未水合，表单退化为 GET 并把账号密码拼到 URL）。启动前设置 `HH_PLATFORM_DEV_ORIGINS`（逗号分隔、不带协议，如 `HH_PLATFORM_DEV_ORIGINS=platform.example.com`）后重启 `npm run dev`；公网长期使用建议改为 `npm run build; npm run start`（生产模式无 dev origin 限制）。
 - 平台前端为 **Next.js App Router + React + TypeScript + Zustand + Axios**；`/api/hh/**` 通过 `next.config.ts` rewrites 代理到后端 `http://127.0.0.1:9090/api/hh`；应用运行 SSE（`/api/hh/apps/[appId]/runs/[runId]/events`）由流式 Route Handler 直通转发（不缓冲，`Cache-Control: no-cache, no-transform`、`X-Accel-Buffering: no`）。
 - 认证协议不变：`localStorage.satoken` + 请求头 `satoken`；应用 SSE 使用 `?satoken=`（EventSource 不能带自定义头，与现有聊天 SSE 一致）；预览 URL 永不携带 token。
   **Cookie 已显式关闭**（`sa-token.is-read-cookie: false`，登录响应无 `Set-Cookie`）：Cookie 按 host 共享、不区分端口，若开启会被同 host 的预览源（`127.0.0.1:2000x`）通过 `document.cookie` 读到平台 token；关闭后仅 header/query 携带 token，预览源无法读取平台登录态（E2E 06 有严格断言）。
@@ -244,7 +249,7 @@ npm run dev        # 或生产模式：npm run build; npm run start
 
 - 脚本化模型只替换“模型调用”边界，不绕过 AgentScope 工具循环、平台工具、最终验证门禁、真实 Docker 运行时、版本/快照、浏览器与 iframe 链路。
 - 测试真实性/未执行项/已知限制在 `docs/acceptance/2026-12-25-app-studio-m1-evidence.md` 中逐项记录；不得把脚本化 E2E 当作真实模型验收。
-- 云 CI 配置在 `.github/workflows/ci.yml`（backend / app-runtime / frontend / e2e，失败阻断）与 `real-model.yml`；本次本地交付环境无 GitHub 远端，CI 工作流未在云端实际运行，本地等价命令均已执行（见验收证据）。
+- 云 CI 配置在 `.github/workflows/ci.yml`（backend / app-runtime / frontend / e2e，失败阻断）与 `real-model.yml`；交付时云端未实际运行，本地等价命令均已执行，云端结果以 GitHub Actions 为准（见验收证据）。
 
 ## 8. 常见问题
 
@@ -255,7 +260,7 @@ npm run dev        # 或生产模式：npm run build; npm run start
 - **Docker 出网防火墙**：容器依赖 `--cap-add=NET_ADMIN` 在启动时安装 iptables 规则；若环境禁止该能力，entrypoint 会告警并继续（公网仍可用，但私网隔离依赖宿主回环绑定）。详见 `docker/app-runtime/README.md`。
 - **Windows 绑定挂载**：`-v D:\...\output:/app` 直接使用 Windows 绝对路径；Docker 会在宿主 `output` 下自动创建空的 `node_modules` 挂载点目录（依赖本体只在命名卷中），容器停止后后端会尝试删除该空目录，快照与文件树始终排除 `node_modules`。
 - **体验模板（模板体验页）相关**：
-  - **容器内 `npm ci` 失败（`ECONNRESET`/TLS reset）导致体验页一直「正在启动模板预览…」或新建应用预览失败**：模板预览容器（`hh-tpl-*`）与新应用容器（`hh-app-*`）首次启动都要在容器内访问 npm registry；若 Docker 容器出网异常（例如 Windows 系统代理指向 `127.0.0.1:7890` 但代理进程未运行，Docker Desktop 会把容器出网转发到失效代理；此时宿主机直连可能仍正常），容器内会报 `ECONNRESET`/`SSL_ERROR_SYSCALL`、容器 `Exited(1)`，后端超时后返回 `ERROR/B020001`。处理：恢复系统代理进程（如启动 Clash）或让容器直连外网后重试「重试」/重新访问；可用 `docker run --rm --entrypoint sh hh-coder-app-runtime:local -c "curl -s -o /dev/null -w '%{http_code}\n' https://registry.npmjs.org/-/ping"` 验证容器出网（应 200）。本次 07 运行期间使用临时本地 CONNECT 代理 `e2e/.artifacts/env-proxy-7890.mjs`（仅回环监听）恢复容器 egress，详见验收证据 §9.6。
+  - **容器内 `npm ci` 失败（`ECONNRESET`/TLS reset）导致体验页一直「正在启动模板预览…」或新建应用预览失败**：模板预览容器（`hh-tpl-*`）与新应用容器（`hh-app-*`）首次启动都要在容器内访问 npm registry；若 Docker 容器出网异常（例如 Windows 系统代理指向本地代理端口但代理进程未运行，Docker Desktop 会把容器出网转发到失效代理；此时宿主机直连可能仍正常），容器内会报 `ECONNRESET`/`SSL_ERROR_SYSCALL`、容器 `Exited(1)`，后端超时后返回 `ERROR/B020001`。处理：恢复系统代理进程或让容器直连外网后重试「重试」/重新访问；可用 `docker run --rm --entrypoint sh hh-coder-app-runtime:local -c "curl -s -o /dev/null -w '%{http_code}\n' https://registry.npmjs.org/-/ping"` 验证容器出网（应 200）。
   - **体验页一直「正在启动模板预览…」**：首次启动需在 `hh-tpl-{templateId}` 容器内 `npm ci`（受网络影响，通常 10–60s，慢网可达数分钟；后端等待上限 300s）。`docker ps -a --filter label=hh.app.kind=template-preview` 查看容器；`docker logs hh-tpl-{templateId}` 查看容器启动日志；超时后接口返回 `ERROR/B020001`（可重试）。若提示镜像不存在，先按 §3 构建 `hh-coder-app-runtime:local`。
   - **体验页显示「模板预览暂不可用」**（`B020001`/`B020005`，可重试）：Docker 不可用、镜像缺失、端口被占用或健康检查超时；按提示点击「重试」（`ensure` 自愈）或先排查 Docker/镜像/端口；错误详情 `lastError` 已脱敏不含宿主路径/凭据。
   - **体验页显示「模板暂不可用」**（`A020012`，不可重试、不渲染 iframe、使用按钮禁用）：模板快照缺失/损坏或 `tree_hash` 校验失败；检查 `{workspace}/_app_versions/_templates/{userId}/{templateId}.tar.gz` 是否存在且完整（例如是否被误删/移动）；恢复快照后重新访问体验页即可（预览会重建容器并复用原端口）。该场景不会启动容器，也不会创建新行。

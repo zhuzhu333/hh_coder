@@ -137,7 +137,7 @@ HH Coder 已经具备账号、模型、AI 员工、能力配置、对话与文�
 | 工作目录 | 按 `{workspace.baseDir}/{userId}/{roomId}` 存文件；文件树/文本预览/下载/备注 | `workspace` 模块 |
 | Agent 工具沙箱 | AgentScope Docker 沙箱，默认 `python:3.12-slim`，`USER` 隔离，`/workspace/output` bind mount 到宿主 `output` 目录 | `SandboxConfiguration`、`SafeSandboxBackedFilesystem`、`AgentBuilder` |
 | Agent 状态 | Redis AgentStateStore（database 19）；`journalEnabled(false)` 保持 2.0 语义；对 2.1-beta 有兼容补丁/反射接线 | `AgentBuilder`、`AgentEngine` |
-| 构建环境 | JDK 25（Temurin 25.0.5.1）、Maven 3.9.16、Node 24、Docker Desktop；PostgreSQL 17 + Redis 7 | `README-LOCAL.md`、根 `pom.xml` |
+| 构建环境 | JDK 25（Temurin 25.0.5.1）、Maven 3.9.16、Node 24、Docker Desktop；PostgreSQL 17 + Redis 7 | `README.md`、根 `pom.xml` |
 | 前端（改造前基线） | React 18 + Vite 8 + TypeScript 6 + Zustand + Axios + lucide-react + oxlint；三栏聊天布局 | `front/`；M1 迁移到 Next.js |
 | 测试 | 后端 20 个 JUnit/Mockito 测试；**前端无测试；仓库无 CI 配置** | `bootstrap/src/test`、`infer-ai/src/test` |
 
@@ -456,7 +456,7 @@ HH Coder 已经具备账号、模型、AI 员工、能力配置、对话与文�
 | NFR-O1 | `t_app_run_event` + 工作台运行过程可追踪每次 run 的阶段、工具调用、验证结果、错误、版本；关键日志带 appId/runId/userId |
 | NFR-O2 | 不记录/展示隐藏思维链；不把模型完整敏感输入写入用户可见日志 |
 | NFR-O3 | 新增后端包职责清晰（见 §7.2）；不把应用逻辑塞进现有 `ChatRoomServiceImpl`/`AgentEngine` 单个大类；不改动 `framework` 通用层语义 |
-| NFR-O4 | 配置集中到 `application.yaml` + 环境变量；路径使用 `java.nio.file.Path`（Windows/Linux 兼容）；README-LOCAL 更新启动、镜像、测试、预览端口说明 |
+| NFR-O4 | 配置集中到 `application.yaml` + 环境变量；路径使用 `java.nio.file.Path`（Windows/Linux 兼容）；README 更新启动、镜像、测试、预览端口说明 |
 
 ### 6.6 成本
 
@@ -732,7 +732,7 @@ QUEUED → PREPARING → RUNNING → VERIFYING → SAVING → SUCCEEDED
 ### 7.9 部署与验收环境
 
 - 现有方式保持：`docker compose up -d --wait` 启动 PG/Redis；JDK 25 + Maven 构建后端；`front` 使用 Node 24 + Next.js 启动（M1 迁移后 `npm run dev`，默认 `:3000`；生产 `next build` + `next start`）。
-- 新增应用运行时镜像构建步骤（Dockerfile/命令写入 README-LOCAL）；确保 Docker Desktop 可用、`agentscope.sandbox.docker-host` 与应用运行时使用同一 Docker 接入配置。
+- 新增应用运行时镜像构建步骤（Dockerfile/命令写入 README）；确保 Docker Desktop 可用、`agentscope.sandbox.docker-host` 与应用运行时使用同一 Docker 接入配置。
 - 本地 Next.js 前端 `:3000` 通过 `next.config` rewrites 或流式 Route Handler 将同源 `/api/hh/**` 代理到 Spring Boot `:9090`；**SSE 不得被代理缓冲**（需实测）；应用预览使用已确认的每应用固定宿主端口（默认 `:20000+`），不经过平台 API 代理，因此与平台不同源。
 - Compose 中 PostgreSQL/Redis 宿主端口默认只绑定 `127.0.0.1`（或防火墙等价），阻断应用运行时容器访问平台数据；**应用运行时出网为已确认配置**，允许访问公网（npm/API），但不得借此或 host gateway 访问平台内部服务；如果为了局域网访问需要放开平台端口，必须提供隔离策略并在 README 说明风险。
 
@@ -797,7 +797,7 @@ QUEUED → PREPARING → RUNNING → VERIFYING → SAVING → SUCCEEDED
 - [ ] 测试真实性声明：README/测试报告明确区分真实测试、模型模拟测试、未执行测试；脚本化模型只替换模型边界，不绕过应用工具/沙箱/版本/浏览器链路。
 - [ ] CI：新增 GitHub Actions 等自动化；JDK25、Node24；测试/构建失败会阻断；不得用 `continue-on-error`、强制退出 0、跳过测试掩盖失败；真实模型验收单独流程/手动并记录。
 - [ ] 安全：本地 PG/Redis 端口回环/隔离；预览不泄露平台 token；日志/错误无密钥；路径越界拒绝。
-- [ ] 文档：README-LOCAL 更新（JDK25、应用运行时镜像、迁移、预览端口、测试命令、真实验收步骤、已知限制）；本需求文档与验收证据齐全。
+- [ ] 文档：README 更新（JDK25、应用运行时镜像、迁移、预览端口、测试命令、真实验收步骤、已知限制）；本需求文档与验收证据齐全。
 - [ ] 现有 20 个后端测试全部通过；新增测试全绿；不删除现有测试以“修复”失败。
 
 ### 8.6 与评分标准对照
@@ -877,7 +877,7 @@ QUEUED → PREPARING → RUNNING → VERIFYING → SAVING → SUCCEEDED
 
 ### 9.4 验收证据
 
-- 本需求文档、更新后的 README-LOCAL。
+- 本需求文档、更新后的 README。
 - CI 配置与运行链接/截图；失败阻断演示记录。
 - 测试报告（后端单元/集成、前端、E2E、fixture、真实模型）。
 - 真实模型验收：模型名、commit、时间、prompt、runId、版本列表、截图/录屏、控制台/构建结果。
@@ -938,7 +938,7 @@ M1 只有满足以下全部条件才算完成：
 
 1. 所有 P0 功能需求有实现和验证记录。
 2. 现有 20 个后端测试仍通过；新增单元/集成/前端/E2E 测试通过；CI 真实运行并会在失败时阻断；测试真实性标注完整。
-3. JDK 25 下 `mvn -B verify` 通过；**Next.js 迁移完成（保留的管理页/SSE/认证回归，旧聊天室页面废弃，无 Vite 生产残留），产品主界面按 Atoms 参考设计落地**；Node 24 下 `npm run lint`、`next build`、`npm test` 通过；README-LOCAL 更新可复现启动。
+3. JDK 25 下 `mvn -B verify` 通过；**Next.js 迁移完成（保留的管理页/SSE/认证回归，旧聊天室页面废弃，无 Vite 生产残留），产品主界面按 Atoms 参考设计落地**；Node 24 下 `npm run lint`、`next build`、`npm test` 通过；README 更新可复现启动。
 4. 真实模型验收通过：2048 可玩、待办增删完成、修改原应用、刷新保留、版本切换；证据含模型/commit/runId/截图。
 5. 源码确认平台与生成应用实际使用 React 组件与状态管理；生成应用无 2048/待办专用硬编码；应用模板通用。
 6. 生成应用在真实后台 Docker 运行时沙箱中运行并能通过 iframe 预览；宿主无执行；无 Docker socket/密钥/平台数据访问；**公网出网可用且平台内部不可达**；**固定预览端口**在重建/切换/重启后保持独立稳定源。
@@ -1019,7 +1019,7 @@ front/src/**/__tests__ 或 *.test.tsx
 e2e/（Playwright 配置/用例/fixture React 应用：2048、待办）
 .github/workflows/ci.yml
 front/package.json（Next.js 依赖与脚本、test 脚本、Vitest/RTL 依赖）
-README-LOCAL.md（更新）
+README.md（更新）
 ```
 
 ## 附录 D：现有 AgentScope 2.1.0-beta2 兼容注意

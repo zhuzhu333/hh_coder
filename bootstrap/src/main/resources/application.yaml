@@ -72,10 +72,10 @@ hh:
     memory-mb: ${HH_APP_MEMORY_MB:2048}
     cpu-count: ${HH_APP_CPU_COUNT:2}
     pids-limit: ${HH_APP_PIDS_LIMIT:1024}
-    run-timeout: ${HH_APP_RUN_TIMEOUT:PT30M}
+    run-timeout: ${HH_APP_RUN_TIMEOUT:PT60M}
     max-repair-rounds: ${HH_APP_MAX_REPAIR_ROUNDS:3}
-    max-tool-calls: ${HH_APP_MAX_TOOL_CALLS:300}
-    max-agent-iters: ${HH_APP_MAX_AGENT_ITERS:300}
+    max-tool-calls: ${HH_APP_MAX_TOOL_CALLS:500}
+    max-agent-iters: ${HH_APP_MAX_AGENT_ITERS:500}
     tool-timeout: ${HH_APP_TOOL_TIMEOUT:PT120S}
     build-timeout: ${HH_APP_BUILD_TIMEOUT:PT180S}
     version-keep-count: ${HH_APP_VERSION_KEEP_COUNT:50}

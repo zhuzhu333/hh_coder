@@ -23,6 +23,7 @@ import com.hh.ai.chat.dao.mapper.ChatMessageMapper;
 import com.hh.ai.chat.service.RoomSseHub;
 import com.hh.ai.config.AgentRuntimeProperties;
 import com.hh.ai.config.WorkspaceProperties;
+import com.hh.ai.config.sandbox.RoomScopedAgentStateStore;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.agentscope.core.agent.RuntimeContext;
@@ -389,6 +390,25 @@ public class AgentEngine {
             evictAgent(roomId, agent.getId());
             deleteSessionFiles(roomId, agent);
         });
+    }
+
+    /**
+     * Removes every room-scoped sandbox state slot. Deleted apps / chat rooms must call this
+     * because their sandbox state lives under the anonymous user namespace, not under the
+     * conversation's {@code userId/sessionId} slot cleared by {@link #clearSessions}.
+     */
+    public void clearRoomSandboxState(String roomId) {
+        if (!StringUtils.hasText(roomId)) {
+            return;
+        }
+        try {
+            int removed = RoomScopedAgentStateStore.clearRoom(agentStateStore, roomId);
+            if (removed > 0) {
+                log.info("Cleared room-scoped sandbox state. roomId={}, slots={}", roomId, removed);
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Failed to clear room-scoped sandbox state. roomId={}", roomId, ex);
+        }
     }
 
     private void deleteSessionFiles(String roomId, AgentDO agent) {

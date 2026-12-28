@@ -51,7 +51,7 @@ db19
 
 - **`/` 分隔「用户 / 会话」**：`hhapp:session:{userId}/{sessionId}:...`，前两段组成一个 slot；`{userId}` 与 `{sessionId}` 各自唯一确定属主与上下文边界。
 - **`:` 之后是状态名（stateKey）**：真正的键空间第三层，一个会话下可有多个状态键；`_keys` 也是这一层（特殊名）。
-- **`__anon__`**：AgentScope 的匿名占位用户（`normalizeUser` 把空用户映射为 `__anon__`）。沙箱状态由 `SessionSandboxStateStore` 写入，slot 形如 `__anon__/sandbox/user/{agentId}/{userId}`（当前 `SANDBOX_ISOLATION_SCOPE=USER`；若改为 SESSION 隔离，slot 形态会变为会话级）。
+- **`__anon__`**：AgentScope 的匿名占位用户（`normalizeUser` 把空用户映射为 `__anon__`）。沙箱状态由 `SessionSandboxStateStore` 写入，并经 `RoomScopedAgentStateStore` 加房间前缀：默认 `SANDBOX_ISOLATION_SCOPE=USER` 下 slot 形如 `__anon__/room/{roomId}/sandbox/user/{agentId}/{userId}`（`roomId` 为应用 appId 或聊天室 id）；若改为 SESSION 隔离，slot 会变为房间内的会话级形态 `__anon__/room/{roomId}/sandbox/session/{sessionId}`。
 - **`:ver` 后缀**：AgentScope `RedisStateVersionSupport` 的版本键后缀（`VERSION_SUFFIX=":ver"`），成对出现在每个状态键旁（`agent_state`、`action_*`、`_sandbox_state` 都有）。它只是乐观锁版本号（`getVersioned`/`saveIfVersion`），**不是上下文**。
 - **`_keys`**：`RedisAgentStateKeyLayout.getKeysKey()` 生成的集合键（`...:_keys`），记录该 slot 下已写入的 stateKey 名（不含 `:ver`，也不含 `_keys` 自身）。`delete(userId, sessionId)` 先读它，收集所有状态键及其 `:ver` 与列表键，再一次性删除并删掉 `_keys`。
 - **库层面的其它后缀**：AgentScope 还支持列表型状态（`:list` 列表键与跟踪键）；当前应用数据未出现列表型状态，未观察到该类键。
@@ -105,7 +105,7 @@ db19
   - `tool_use`：模型发起的工具调用（含工具名、入参、call id）；
   - `tool_result`：工具返回（含输出文本、exit code 等）；
   - 压缩摘要时会插入一条 `id` 以 `__compaction_summary__:` 开头、`name` 为 `__compaction_summary__`、`role=USER` 的合成消息，内容是 AgentScope 对较早对话的摘要（`<summary>…`）。
-- 长对话会触发 AgentScope 的自动压缩（compaction），所以 `agent_state` 既可能很大（实测 5.3MB），也可能包含压缩后的摘要消息；模型每次推理读取/保存的就是这份 JSON。
+- 长对话会触发 AgentScope 的自动压缩（compaction），所以 `agent_state` 既可能很大（实测 5.3MB），也可能包含压缩后的摘要消息；模型每次推理读取/保存的就是这份 JSON。hh_coder 通过 `ToolCallThresholdCompactionStrategy` 改为：当前上下文累计 **200 个 `ToolUseBlock`（工具调用）** 或估算 token 达到 AgentScope 默认动态阈值时才压缩；token 估算规则不变。
 
 ### 4.2 `action_{actionId}_started` / `_settled` —— 动作（工具调用）观测记录
 
@@ -124,13 +124,13 @@ db19
 
 ### 4.3 `_sandbox_state` —— Docker 工具沙箱状态
 
-由 `SessionSandboxStateStore` 写入（slot：`__anon__/sandbox/user/{agentId}/{userId}`，对应 `AgentBuilder` 里 `new SessionSandboxStateStore(agentStateStore, agent.getId())` + `SandboxManager`）。值外层是通用状态包装：
+由 `SessionSandboxStateStore` 写入（slot：`__anon__/room/{roomId}/sandbox/user/{agentId}/{userId}`，对应 `AgentBuilder` 里 `new SessionSandboxStateStore(new RoomScopedAgentStateStore(agentStateStore, roomId), agent.getId())` + `SandboxManager`）。值外层是通用状态包装：
 
 ```json
 {"json":"{\"type\":\"docker\",\"sessionId\":\"<sandbox-session-uuid>\",\"snapshot\":{\"type\":\"noop\",\"id\":\"noop\"},\"workspaceProjectionHash\":\"...\",\"workspaceRootReady\":true,\"containerId\":\"...\",\"containerName\":\"agentscope-sandbox-<sandbox-session-uuid>\",\"image\":\"python:3.12-slim\",\"workspaceRoot\":\"/workspace\",\"containerOwned\":true,\"memorySizeBytes\":536870912,\"cpuCount\":1,\"exposedPorts\":[],\"network\":\"bridge\",\"additionalRunArgs\":[],\"manifest\":{\"root\":\"/workspace\",\"entries\":{\"output\":{\"type\":\"bind_mount\",\"hostPath\":\"...\\\\workspace\\\\{userId}\\\\{appId}\\\\output\"},\".skills-cache\":{...},\"__workspace_projection__\":{...}}}}","deleted":false}
 ```
 
-作用：记录 AgentScope Python 工具沙箱容器（`agentscope-sandbox-<uuid>`）的复用/释放/恢复信息（容器 id/名、镜像、工作区挂载、资源、网络）。它让同一会话后续 run 能复用或清理对应沙箱；不是对话内容。
+作用：记录 AgentScope Python 工具沙箱容器（`agentscope-sandbox-<uuid>`）的复用/释放/恢复信息（容器 id/名、镜像、工作区挂载、资源、网络）。房间前缀保证每个应用/聊天室拥有独立的沙箱容器名，同一用户的不同应用可并发运行而不会撞名；它不是对话内容。
 
 ### 4.4 `_keys` —— 状态索引集合
 
@@ -222,6 +222,6 @@ docker exec hh-coder-redis redis-cli -n 19 dbsize
    - 对已结算动作记录做保留上限/清理（例如只保留最近 N 条或按时间/TTL）；
    - 大上下文归档（把旧会话 `agent_state` 落盘/对象存储后再删 Redis）；
    - 定期清理无主用户/聊天室的 `hhapp:session:*` 键。
-4. **沙箱 slot 的清理范围**：当前 `SANDBOX_ISOLATION_SCOPE=USER`，沙箱状态键在 `__anon__/sandbox/user/{agentId}/{userId}`，与 `hhapp:session:{userId}/{sessionId}` 不是同一 slot；`AppDeletionService`/`clearSessions` 按会话 id 清理的是 `{userId}/{sessionId}` 分支，不会顺带删除 `__anon__/sandbox/...` slot（`SESSION` 隔离级别下才按 session 存）。如需严格清理，可在删除应用时按 `agentId`/`userId` 额外清理该 slot（见设计文档 `docs/2026-12-26-版本删除与新会话设计.md` 第 3.6 节）。
+4. **沙箱 slot 的清理范围**：默认 `SANDBOX_ISOLATION_SCOPE=USER`，沙箱状态键在 `__anon__/room/{roomId}/sandbox/user/{agentId}/{userId}`，与 `hhapp:session:{userId}/{sessionId}` 不是同一 slot；删除应用 / 聊天室时由 `AppDeletionService` / `ChatRoomServiceImpl` 调用 `AgentEngine.clearRoomSandboxState(roomId)`，按 `room/{roomId}/` 前缀清掉对应房间的全部沙箱槽（含该房间所有会话级槽）。删除单个应用会话不会清理应用级沙箱槽，因为同一应用的会话共享该沙箱。历史遗留的旧 `__anon__/sandbox/...` 槽不再被使用，可按需手工清理。
 5. **`action_*` 与 `:ver` 不是上下文**：`:ver` 是乐观锁版本号；`action_*` 是工具动作观测记录；模型真正读写的只有 `agent_state`。
 6. **新会话与旧会话隔离是键级隔离**：`{appId}` 与 `{appId}-c1` 是 Redis 里两个互不影响的 slot；切回旧会话即读回旧 slot。删除应用时会一起清理（`listConversationIds` 覆盖默认会话、所有 `-cN` 与当前指针）。
