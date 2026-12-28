@@ -23,6 +23,7 @@ import com.hh.ai.agent.mcp.dao.entity.McpConfigDO;
 import com.hh.ai.agent.mcp.dao.mapper.McpConfigMapper;
 import com.hh.ai.agent.skill.dao.entity.SkillPackageDO;
 import com.hh.ai.agent.skill.dao.mapper.SkillPackageMapper;
+import com.hh.ai.app.config.AppProperties;
 import com.hh.ai.config.SkillCenterProperties;
 import com.hh.ai.config.WorkspaceProperties;
 import com.hh.ai.config.sandbox.RoomScopedAgentStateStore;
@@ -133,7 +134,8 @@ class AgentBuilderTest {
                 agentMcpConfigMapper,
                 mcpConfigMapper,
                 agentSkillMapper,
-                skillPackageMapper);
+                skillPackageMapper,
+                new AppProperties());
     }
 
     @AfterEach

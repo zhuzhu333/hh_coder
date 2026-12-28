@@ -72,6 +72,7 @@ public class AppEventService {
     private final ScheduledExecutorService scheduler;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final Map<String, Object> runLocks = new ConcurrentHashMap<>();
+    private final Map<String, Integer> seqCache = new ConcurrentHashMap<>();
 
     public AppEventService(
             AppRunEventMapper eventMapper,
@@ -95,8 +96,14 @@ public class AppEventService {
         Object lock = runLocks.computeIfAbsent(runId, ignored -> new Object());
         AppRunEventDO entity = null;
         synchronized (lock) {
+            Integer knownSeq = seqCache.get(runId);
+            int nextSeq = 0;
             for (int attempt = 0; attempt < 3 && entity == null; attempt++) {
-                int nextSeq = eventMapper.selectMaxSeq(runId) + 1;
+                if (attempt == 0 && knownSeq != null) {
+                    nextSeq = knownSeq + 1;
+                } else {
+                    nextSeq = eventMapper.selectMaxSeq(runId) + 1;
+                }
                 AppRunEventDO candidate = AppRunEventDO.builder()
                         .runId(runId)
                         .appId(appId)
@@ -110,6 +117,7 @@ public class AppEventService {
                 try {
                     eventMapper.insert(candidate);
                     entity = candidate;
+                    seqCache.put(runId, nextSeq);
                 } catch (RuntimeException ex) {
                     log.warn("Event seq collision for runId={} seq={}, retrying (attempt={})",
                             runId, nextSeq, attempt, ex);
@@ -309,5 +317,18 @@ public class AppEventService {
     /** Deletes events for a run (used when an application is removed). */
     public void deleteByRunId(String runId) {
         eventMapper.delete(Wrappers.<AppRunEventDO>lambdaQuery().eq(AppRunEventDO::getRunId, runId));
+        forgetRun(runId);
+    }
+
+    /**
+     * Drops the in-memory per-run sequence/lock state after a run reaches a terminal state.
+     * The next append for the same run (if any) falls back to querying the database.
+     */
+    public void forgetRun(String runId) {
+        if (runId == null) {
+            return;
+        }
+        seqCache.remove(runId);
+        runLocks.remove(runId);
     }
 }

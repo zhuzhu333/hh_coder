@@ -26,6 +26,7 @@ import com.hh.ai.agent.mcp.dao.entity.McpConfigDO;
 import com.hh.ai.agent.mcp.dao.mapper.McpConfigMapper;
 import com.hh.ai.agent.skill.dao.entity.SkillPackageDO;
 import com.hh.ai.agent.skill.dao.mapper.SkillPackageMapper;
+import com.hh.ai.app.config.AppProperties;
 import com.hh.ai.config.SkillCenterProperties;
 import com.hh.ai.config.WorkspaceProperties;
 import com.hh.ai.config.sandbox.RoomScopedAgentStateStore;
@@ -90,6 +91,7 @@ public class AgentBuilder {
     private final McpConfigMapper mcpConfigMapper;
     private final AgentSkillMapper agentSkillMapper;
     private final SkillPackageMapper skillPackageMapper;
+    private final AppProperties appProperties;
     private final ObjectMapper objectMapper = new ObjectMapper().findAndRegisterModules();
 
     public HarnessAgent build(AgentDO agent, String roomId) {
@@ -161,7 +163,8 @@ public class AgentBuilder {
                 .description(agent.getDescription())
                 .sysPrompt(mergePrompt(EXECUTION_CONSTRAINT_PROMPT, agent.getSysPrompt()))
                 .model(visionToolMedia
-                        ? dynamicModelFactory.createChatModel(modelConfig, true)
+                        ? dynamicModelFactory.createChatModel(modelConfig, true,
+                        appProperties.getScreenshotRetainImages())
                         : dynamicModelFactory.createChatModel(modelConfig))
                 .stateStore(agentStateStore)
                 // AgentScope 2.1 enables native Thread journal persistence by default. That journal

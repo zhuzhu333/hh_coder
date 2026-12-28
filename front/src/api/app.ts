@@ -113,6 +113,10 @@ export interface AppRunVO {
   errorCode?: string | null;
   errorMessage?: string | null;
   modelName?: string | null;
+  /** Failed-run id whose draft this run restored (null for normal runs). */
+  draftRunId?: string | null;
+  /** True when a failed-work draft snapshot is available for this run. */
+  draftAvailable?: boolean | null;
   verification?: VerifyResult | null;
   attachments?: AppAttachmentVO[] | null;
   capabilities?: AppCapabilitySnapshot | null;
@@ -243,6 +247,8 @@ export interface SubmitRunPayload {
   mcpConfigIds: string[];
   /** Uploaded image attachments for this run, in display order. */
   attachmentIds: string[];
+  /** Optional failed-run id whose draft should be restored as the starting files. */
+  draftRunId?: string;
 }
 
 export interface SubmitRunResult {

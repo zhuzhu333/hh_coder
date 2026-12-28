@@ -3,11 +3,19 @@
 //
 // Usage:
 //   node /opt/app-runtime/screenshot.mjs <url> <output.png> [--width=1280] [--height=800]
+//        [--wait-ms=1500] [--full-page] [--scroll-y=0] [--selector=<css>]
 //
 // Behaviour:
 //   * Opens <url> in headless Chromium (system Chromium via playwright-core) at the
-//     requested viewport size, waits for `load` + 1.5s settle, then writes a PNG
-//     viewport screenshot to <output.png> (parent directories are created).
+//     requested viewport size, waits for `load` + --wait-ms settle (default 1500ms,
+//     clamped to 0..30000), then writes a PNG screenshot to <output.png> (parent
+//     directories are created). Without the optional flags this is a viewport
+//     screenshot (same default behaviour and JSON shape as before).
+//   * --full-page: capture the full scrollable page instead of the viewport.
+//   * --scroll-y=N: scroll to vertical offset N (integer 0..20000, clamped) before
+//     the screenshot; useful for long pages in viewport mode.
+//   * --selector=<css>: capture only the first element matching the CSS selector;
+//     if no element matches (within 5s) the check fails with a failure JSON.
 //   * Prints exactly one line of JSON to stdout:
 //       success: {"ok":true,"path":"<absolute output path>","width":1280,"height":800,"url":"...","durationMs":...}
 //       failure: {"ok":false,"path":"<absolute output path>","width":...,"height":...,"url":"...","durationMs":...,"error":"..."}
@@ -20,10 +28,16 @@ import { dirname, resolve } from 'node:path'
 import { chromium } from 'playwright-core'
 
 const MAX_TEXT = 500
-const SETTLE_MS = 1500
+const DEFAULT_WAIT_MS = 1500
+const MIN_WAIT_MS = 0
+const MAX_WAIT_MS = 30000
+const MIN_SCROLL_Y = 0
+const MAX_SCROLL_Y = 20000
 const NAV_TIMEOUT_MS = 20000
 const LAUNCH_TIMEOUT_MS = 30000
 const SCREENSHOT_TIMEOUT_MS = 30000
+const SELECTOR_TIMEOUT_MS = 5000
+const SCROLL_SETTLE_MS = 150
 const DEFAULT_WIDTH = 1280
 const DEFAULT_HEIGHT = 800
 const MIN_DIM = 200
@@ -60,12 +74,37 @@ function parseIntArg(raw, fallback, min, max) {
   return n
 }
 
+// Used for --wait-ms / --scroll-y: values outside [min, max] are clamped.
+function clampIntArg(raw, fallback, min, max) {
+  const n = Number.parseInt(String(raw), 10)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, n))
+}
+
 function parseArgs(argv) {
-  const out = { url: '', output: '', width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT }
+  const out = {
+    url: '',
+    output: '',
+    width: DEFAULT_WIDTH,
+    height: DEFAULT_HEIGHT,
+    fullPage: false,
+    scrollY: 0,
+    selector: '',
+    waitMs: DEFAULT_WAIT_MS,
+  }
   const positional = []
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
     if (arg === '--json') continue
+    if (arg === '--full-page') {
+      out.fullPage = true
+      continue
+    }
+    if (arg.startsWith('--full-page=')) {
+      const value = arg.slice('--full-page='.length)
+      out.fullPage = value !== 'false' && value !== '0'
+      continue
+    }
     if (arg.startsWith('--width=')) {
       out.width = parseIntArg(arg.slice('--width='.length), DEFAULT_WIDTH, MIN_DIM, MAX_DIM)
       continue
@@ -84,6 +123,33 @@ function parseArgs(argv) {
       i += 1
       continue
     }
+    if (arg.startsWith('--scroll-y=')) {
+      out.scrollY = clampIntArg(arg.slice('--scroll-y='.length), 0, MIN_SCROLL_Y, MAX_SCROLL_Y)
+      continue
+    }
+    if (arg === '--scroll-y' && i + 1 < argv.length) {
+      out.scrollY = clampIntArg(argv[i + 1], 0, MIN_SCROLL_Y, MAX_SCROLL_Y)
+      i += 1
+      continue
+    }
+    if (arg.startsWith('--selector=')) {
+      out.selector = arg.slice('--selector='.length).trim()
+      continue
+    }
+    if (arg === '--selector' && i + 1 < argv.length) {
+      out.selector = String(argv[i + 1]).trim()
+      i += 1
+      continue
+    }
+    if (arg.startsWith('--wait-ms=')) {
+      out.waitMs = clampIntArg(arg.slice('--wait-ms='.length), DEFAULT_WAIT_MS, MIN_WAIT_MS, MAX_WAIT_MS)
+      continue
+    }
+    if (arg === '--wait-ms' && i + 1 < argv.length) {
+      out.waitMs = clampIntArg(argv[i + 1], DEFAULT_WAIT_MS, MIN_WAIT_MS, MAX_WAIT_MS)
+      i += 1
+      continue
+    }
     if (arg.startsWith('--')) continue // unknown flags are tolerated
     positional.push(arg)
   }
@@ -92,7 +158,7 @@ function parseArgs(argv) {
   return out
 }
 
-async function runScreenshot({ url, output, width, height }) {
+async function runScreenshot({ url, output, width, height, fullPage, scrollY, selector, waitMs }) {
   const result = { ok: false, path: output, width, height, url }
   const startedAt = Date.now()
   let browser = null
@@ -169,12 +235,35 @@ async function runScreenshot({ url, output, width, height }) {
     }
 
     try {
-      await page.waitForTimeout(SETTLE_MS)
+      await page.waitForTimeout(waitMs)
     } catch {
       /* ignore */
     }
 
-    await page.screenshot({ path: output, type: 'png', fullPage: false, timeout: SCREENSHOT_TIMEOUT_MS })
+    if (scrollY > 0) {
+      try {
+        // behavior 'instant' bypasses CSS scroll-behavior: smooth so the offset is
+        // reached before the screenshot is taken.
+        await page.evaluate((y) => window.scrollTo({ top: y, left: 0, behavior: 'instant' }), scrollY)
+        await page.waitForTimeout(SCROLL_SETTLE_MS)
+      } catch (scrollError) {
+        result.error = `scroll failed: ${truncate(scrollError)}`
+        return result
+      }
+    }
+
+    if (selector) {
+      try {
+        const element = page.locator(selector).first()
+        await element.waitFor({ state: 'visible', timeout: SELECTOR_TIMEOUT_MS })
+        await element.screenshot({ path: output, type: 'png', timeout: SCREENSHOT_TIMEOUT_MS })
+      } catch (selectorError) {
+        result.error = `element screenshot failed (selector: ${truncate(selector, 200)}): ${truncate(selectorError)}`
+        return result
+      }
+    } else {
+      await page.screenshot({ path: output, type: 'png', fullPage: fullPage === true, timeout: SCREENSHOT_TIMEOUT_MS })
+    }
     result.ok = true
     result.width = width
     result.height = height
@@ -215,7 +304,16 @@ const hardTimeout = setTimeout(() => {
   process.exit(1)
 }, hardTimeoutMs)
 hardTimeout.unref()
-runScreenshot({ url: args.url, output: outputPath, width: args.width, height: args.height })
+runScreenshot({
+  url: args.url,
+  output: outputPath,
+  width: args.width,
+  height: args.height,
+  fullPage: args.fullPage,
+  scrollY: args.scrollY,
+  selector: args.selector,
+  waitMs: args.waitMs,
+})
   .then((result) => {
     process.stdout.write(`${JSON.stringify(result)}\n`)
     process.exit(result.ok ? 0 : 1)

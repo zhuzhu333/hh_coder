@@ -63,6 +63,19 @@ class AppPropertiesTest {
         assertThat(properties.getCleanupInterval()).isEqualTo(Duration.ofMinutes(1));
         assertThat(properties.getTemplatePreviewIdleTtl()).isEqualTo(Duration.ofMinutes(30));
         assertThat(properties.getTemplatePreviewMaxCount()).isEqualTo(4);
+        assertThat(properties.getScreenshotImageMaxBytes()).isEqualTo(1024 * 1024);
+        assertThat(properties.getScreenshotImageMaxEdge()).isEqualTo(1280);
+        assertThat(properties.getScreenshotRetainImages()).isEqualTo(2);
+        assertThat(properties.getGateRepairRounds()).isEqualTo(2);
+        assertThat(properties.isToolResultCacheEnabled()).isTrue();
+        assertThat(properties.getEventDeltaFlushMs()).isEqualTo(150);
+        assertThat(properties.getConsoleWaitDefaultMs()).isEqualTo(1500);
+        assertThat(properties.getConsoleWaitMaxMs()).isEqualTo(30000);
+        assertThat(properties.isPreviewPrewarmEnabled()).isTrue();
+        assertThat(properties.getNpmCacheVolume()).isEqualTo("hh-npm-cache");
+        assertThat(properties.isDraftSnapshotEnabled()).isTrue();
+        assertThat(properties.getDraftKeepCount()).isEqualTo(2);
+        assertThat(properties.getDraftTtl()).isEqualTo(Duration.ofDays(7));
     }
 
     @Test

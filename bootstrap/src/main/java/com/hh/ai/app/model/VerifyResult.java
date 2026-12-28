@@ -48,6 +48,16 @@ public class VerifyResult {
 
     private int failedRequests;
 
+    /** Same-origin application request failures (HTTP >= 400, excluding favicon) that block the gate. */
+    @Builder.Default
+    private int blockingFailedRequests = 0;
+
+    /** True when the final gate reused a successful full build from the same run's tool ledger. */
+    private boolean buildReused;
+
+    /** True when the final gate reused a console check from the same run's tool ledger. */
+    private boolean consoleReused;
+
     private String summary;
 
     private String buildOutput;
@@ -68,6 +78,6 @@ public class VerifyResult {
      * Console errors are recorded and reported but only page errors and build failures are fatal.
      */
     public boolean ok() {
-        return buildOk && previewOk && pageErrors == 0;
+        return buildOk && previewOk && pageErrors == 0 && blockingFailedRequests == 0;
     }
 }

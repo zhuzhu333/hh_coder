@@ -23,6 +23,7 @@ import io.agentscope.core.message.TextBlock;
 import io.agentscope.core.message.ToolResultBlock;
 import io.agentscope.core.message.ToolResultMessage;
 import io.agentscope.core.message.ToolResultState;
+import io.agentscope.core.message.UserMessage;
 import io.agentscope.extensions.model.openai.dto.OpenAIContentPart;
 import io.agentscope.extensions.model.openai.dto.OpenAIMessage;
 import org.junit.jupiter.api.Test;
@@ -76,6 +77,40 @@ class ToolImageChatFormatterTest {
         assertThat(formatted).extracting(OpenAIMessage::getRole)
                 .containsExactly("tool", "tool", "user");
         assertThat(formatted.get(2).getContentAsList()).hasSize(3);
+    }
+
+    @Test
+    void keepsOnlyTheMostRecentToolImages() {
+        ToolResultMessage first = new ToolResultMessage(List.of(resultBlock("call_1", "first", true)));
+        ToolResultMessage second = new ToolResultMessage(List.of(resultBlock("call_2", "second", true)));
+        ToolResultMessage third = new ToolResultMessage(List.of(resultBlock("call_3", "third", true)));
+
+        List<OpenAIMessage> formatted = new ToolImageChatFormatter(2).format(List.of(first, second, third));
+
+        assertThat(formatted).extracting(OpenAIMessage::getRole)
+                .containsExactly("tool", "tool", "tool", "user");
+        List<OpenAIContentPart> parts = formatted.get(3).getContentAsList();
+        assertThat(parts).hasSize(3);
+        assertThat(parts.get(0).getType()).isEqualTo("text");
+        assertThat(parts.get(1).getType()).isEqualTo("image_url");
+        assertThat(parts.get(2).getType()).isEqualTo("image_url");
+    }
+
+    @Test
+    void defaultFormatterKeepsAtMostTwoToolImages() {
+        ToolResultMessage first = new ToolResultMessage(List.of(resultBlock("call_1", "a", true)));
+        ToolResultMessage second = new ToolResultMessage(List.of(resultBlock("call_2", "b", true)));
+        ToolResultMessage third = new ToolResultMessage(List.of(resultBlock("call_3", "c", true)));
+
+        List<OpenAIMessage> formatted = new ToolImageChatFormatter().format(List.of(
+                first, new UserMessage("继续"), second, new UserMessage("继续"), third));
+
+        long imageMessages = formatted.stream()
+                .filter(message -> "user".equals(message.getRole()))
+                .filter(message -> message.getContent() instanceof List<?> parts && parts.size() > 1)
+                .filter(message -> ((OpenAIContentPart) ((List<?>) message.getContent()).get(0)).getText() != null)
+                .count();
+        assertThat(imageMessages).isEqualTo(2);
     }
 
     private static ToolResultBlock resultBlock(String callId, String text, boolean withImage) {

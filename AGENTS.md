@@ -83,6 +83,8 @@ E2E 命令与前置条件见 [e2e/README.md](e2e/README.md)；CI 等价命令见
 ### 配置默认值
 
 - `hh.app.run-timeout=60m`、`max-tool-calls=500`、`max-agent-iters=500`、`pids-limit=1024`（Chromium 单次启动约百线程）、`max-repair-rounds=3`；`AppProperties` 字段默认值必须与 `application.yaml` 一致，并由 `AppPropertiesTest` 覆盖。
+- 应用构建师自动完成：同一 run 内可有一次「缺少当前源码验证」的自动续跑提示，以及最多 `gate-repair-rounds`（默认 2）轮门禁失败自动回喂修复；期间不保存中间版本、不回退 `output`/预览，最终失败/取消/超时或重启恢复才恢复基线，并在回退前保存失败工作草稿（`drafts/{runId}.tar.gz`，不进入版本列表）。新 run 请求带 `draftRunId` 可从失败草稿继续；草稿按 `draft-keep-count`/`draft-ttl` 清理，删除应用时随版本快照目录清理。
+- 应用构建师平台工具：`app_check`（完整构建+控制台检查+多设备截图，同一 Chromium 会话）、`app_interact`（有界交互验证，最多 20 步）、`app_typecheck`（仅 `tsc -b`）、`app_screenshot`（desktop/tablet/mobile、`full_page`、`scroll_y`、`selector`）；验证工具共享同一 run 的源码指纹缓存，重复调用短路且不计入修复轮次。平台最终门禁额外阻断应用同源资源 HTTP 4xx/5xx 失败（favicon 除外），console.error 不单独阻断。
 - 预览端口 `20000–20999`；应用从低到高、模板从高到低分配，合并应用/模板两表 + 进程预留 + OS 探测；已分配端口持久化后不更换。
 
 ## 6. 测试与文档要求

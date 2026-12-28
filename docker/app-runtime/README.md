@@ -13,8 +13,10 @@
 docker/app-runtime/
 ├── Dockerfile          # Node 24 + Chromium + playwright-core + iptables/curl/诊断工具；入口 entrypoint.sh
 ├── entrypoint.sh       # 出网防火墙 → 卷/权限准备 → 降权 node → 依赖哈希同步 → HMR 桥 → vite dev server
-├── console-check.mjs   # 无头 Chromium 打开预览，收集 pageerror / console.error / 失败请求；单行 JSON
-├── screenshot.mjs      # 无头 Chromium 视口截图；单行 JSON
+├── console-check.mjs   # 无头 Chromium 打开预览，收集 pageerror / console.error / 失败请求；--wait-ms 可调；单行 JSON
+├── screenshot.mjs      # 无头 Chromium 截图（视口 / --full-page / --scroll-y / --selector 元素）；单行 JSON
+├── check.mjs           # 单 Chromium 会话内多设备控制台/网络检查 + 截图（desktop/tablet/mobile）；单行 JSON
+├── interact.mjs        # 受限交互验证（click/fill/type/press/wait_for/expect/screenshot/reload/wait）；单行 JSON
 └── README.md           # 本文件（构建、契约、安全设计、实测记录、已知限制）
 
 bootstrap/src/main/resources/app-template/vite-react-ts/   # 通用 starter（v0 模板）
@@ -154,7 +156,8 @@ added 66 packages in 7s
 - 哈希算法（`entrypoint.sh` 内 `compute_dep_hash`）：对 `package.json` 与 `package-lock.json` 执行 `sha256sum`，并在前面加入 `lock=1/0` 标记（区分"有 lock"与"无 lock"），再整体 `sha256sum` 得到 64 位十六进制哈希。**来源**：`package.json`、`package-lock.json` 两个文件的字节内容（不含路径/时间）。
 - 与 `node_modules/.hh-lock-hash` 比较（标记文件位于命名卷内，随卷持久化）：
   - 相同且 `node_modules` 存在 → 跳过安装（热启动 ~1s 就绪）；
-  - 不同或标记缺失（新卷/依赖变化）→ 有 `package-lock.json` 用 `npm ci --no-audit --no-fund`，否则 `npm install --no-audit --no-fund`，超时 `HH_INSTALL_TIMEOUT`（`timeout --signal=TERM --kill-after=10`）；成功后才写标记；超时 exit 124/137 → 报错并 exit 1；失败 exit 1。
+  - 不同或标记缺失（新卷/依赖变化）→ 有 `package-lock.json` 用 `npm ci --no-audit --no-fund --prefer-offline`，否则 `npm install --no-audit --no-fund --prefer-offline`，超时 `HH_INSTALL_TIMEOUT`（`timeout --signal=TERM --kill-after=10`）；成功后才写标记；超时 exit 124/137 → 报错并 exit 1；失败 exit 1。
+- `--prefer-offline`：优先复用本机 npm 缓存（依赖/锁变化重建 `node_modules` 时更快，热缓存可省去 staleness 校验）；**缓存未命中时 npm 仍从 registry 下载**，冷启动/新卷不受影响。
 - 安装失败不会写入标记，下次启动会重试。
 - **npm 瞬时网络故障（`ECONNRESET` / `ETIMEDOUT` / 5xx）**：`npm ci` / `npm install` 使用镜像默认的 fetch 重试与超时配置（`NPM_CONFIG_FETCH_RETRIES=5`、`_RETRY_MINTIMEOUT=10000`、`_RETRY_MAXTIMEOUT=60000`、`_RETRY_FACTOR=2`、`_FETCH_TIMEOUT=120000`；Dockerfile `ENV` 定义 + entrypoint 兜底，`-e` 可覆盖，且不影响 `NPM_REGISTRY` / `NPM_CONFIG_REGISTRY`）。npm 按指数退避（10s/20s/40s/60s/60s，最多 5 次）自动重试被重置的 registry 连接；重试后仍失败才 exit 1。总时长仍受 `HH_INSTALL_TIMEOUT`（默认 300s）约束。历史现象：E2E 05 构建失败场景创建应用时 registry 连接被重置（`ECONNRESET`）→ 旧默认无重试 → 容器 Exited(1)；加固后一次冷启动 `npm ci` 即使网络慢到 43s 仍成功（见 §6.13、§7.7）。
 - **依赖变更的触发方式**：entrypoint 只在**容器启动时**同步；后端 `ensurePreview` 在检测到 `dependencyHash` 变化时 `docker restart` 容器，重启会重新执行 entrypoint → 重新 `npm ci` 并重启 dev server。`docker restart` 实测热启动 1.1s；依赖变化时的重装路径见 §6。
@@ -186,6 +189,8 @@ env:       VITE_HMR_PORT={hostPort} APP_PORT=5173 HH_EGRESS_MODE=public [NPM_REG
 构建:      docker exec … su node -s /bin/sh -c 'cd /app && npm run build'
 控制台:    docker exec … su node -s /bin/sh -c 'node /opt/app-runtime/console-check.mjs http://127.0.0.1:5173/ --json'
 截图:      docker exec … su node -s /bin/sh -c 'node /opt/app-runtime/screenshot.mjs http://127.0.0.1:5173/ /tmp/x.png --width=… --height=…'
+组合检查:  docker exec … su node -s /bin/sh -c 'node /opt/app-runtime/check.mjs http://127.0.0.1:5173/ --out-dir /tmp/check --devices=desktop,mobile --wait-ms=1500'
+交互验证:  docker exec … su node -s /bin/sh -c 'node /opt/app-runtime/interact.mjs http://127.0.0.1:5173/ /tmp/plan.json /tmp/interact --json'
 ```
 
 - `su node -s /bin/sh -c ...`（后端当前用法）与 `docker exec -u node ...` 等价，都让构建/验证以 `node` 用户运行；**不要以 root 运行 `npm run build`**（原因见 §7.1）。
@@ -196,13 +201,13 @@ env:       VITE_HMR_PORT={hostPort} APP_PORT=5173 HH_EGRESS_MODE=public [NPM_REG
 ### 3.6 `console-check.mjs`
 
 ```text
-用法: node /opt/app-runtime/console-check.mjs <url> [--json] [--width=1280] [--height=800]
+用法: node /opt/app-runtime/console-check.mjs <url> [--json] [--width=1280] [--height=800] [--wait-ms=1500]
 ```
 
-- 无头 Chromium（`--no-sandbox --disable-setuid-sandbox --disable-dev-shm-usage --disable-gpu` 等）打开 `<url>`；等待 `load` 事件，再稳定 **1.5s**；收集 `pageerror`、`console.error` 文本、失败请求（HTTP 状态 ≥ 400 **以及网络层失败**，如 `ERR_CONNECTION_REFUSED`）、`document.title`。
+- 无头 Chromium（`--no-sandbox --disable-setuid-sandbox --disable-dev-shm-usage --disable-gpu` 等）打开 `<url>`；等待 `load` 事件，再稳定 `--wait-ms`（默认 **1500ms**，越界 clamp 到 `0..30000`）；收集 `pageerror`、`console.error` 文本、失败请求（HTTP 状态 ≥ 400 **以及网络层失败**，如 `ERR_CONNECTION_REFUSED`）、`document.title`。
 - **stdout 恰好一行 JSON；始终 exit 0**（结果在 JSON 中）。诊断/日志不写 stdout。
 - 每条字符串截断 ≤ 500 字符；`failedRequests` 的 url ≤ 300、error ≤ 200；最多由后端自行截取前 20 条（后端 `stringList` 已限制 20 条/300 字符）。
-- 参数：`--json` 接受但无差异；可选 `--width=`/`--height=`（默认 1280×800）。
+- 参数：`--json` 接受但无差异；可选 `--width=`/`--height=`（默认 1280×800）；`--wait-ms=N`（也接受 `--wait-ms N`；默认 1500，clamp 到 0..30000；非数字回退默认值）。
 
 **页面成功加载时的输出**（实测）：
 
@@ -242,15 +247,45 @@ env:       VITE_HMR_PORT={hostPort} APP_PORT=5173 HH_EGRESS_MODE=public [NPM_REG
 
 ```text
 用法: node /opt/app-runtime/screenshot.mjs <url> <output.png> [--width=1280] [--height=800]
+     [--wait-ms=1500] [--full-page] [--scroll-y=0] [--selector=<css>]
 ```
 
-- 无头 Chromium 打开 `<url>`（`load` + 1.5s 稳定），按视口尺寸截图（非 fullPage），自动创建输出目录。
-- 输出单行 JSON：成功 `{ok:true,path:"<绝对路径>",width,height,url,durationMs}`；失败 `{ok:false,path,width,height,url,error,durationMs}`。
+- 无头 Chromium 打开 `<url>`（`load` + `--wait-ms` 稳定，默认 1500ms、clamp 0..30000），自动创建输出目录。不传新参数时行为与 JSON 形状与之前完全一致（视口截图、`fullPage:false`）。
+- 可选参数：`--full-page` 整页截图；`--scroll-y=N`（整数 0..20000，clamp）截图前滚动到该纵向偏移（`behavior:'instant'`，再等 150ms）；`--selector=<css>` 只截第一个匹配元素（5s 内未出现/不可见 → 失败 JSON，`element screenshot failed ...`；同时给 `--scroll-y` 时先滚动再定位）；`--width`/`--height` 仍是视口尺寸（200..4096，越界回退默认）。
+- 输出单行 JSON（形状不变）：成功 `{ok:true,path:"<绝对路径>",width,height,url,durationMs}`；失败 `{ok:false,path,width,height,url,error,durationMs}`；`width`/`height` 始终为请求的视口尺寸（整页/元素截图的实际图片尺寸以 PNG 为准）。
 - **退出码：成功 0，失败 1**（JSON 仍打印；后端 `screenshot()` 解析 `ok`/`error`）。
 - 实测：`{"ok":true,"path":"/tmp/hh-shot.png","width":1280,"height":800,"url":"http://127.0.0.1:5173/","durationMs":2481}`；1280×800 截图约 350 KB；1440×900 约 397 KB；390×844（移动）约 148 KB。
 - 主文档 HTTP ≥ 400 视为失败（`{"ok":false,...,"error":"main document returned HTTP 403"}`，exit 1）。
 
-### 3.8 退出/健康语义小结
+### 3.8 `check.mjs`（单 Chromium 会话：控制台/网络检查 + 多设备截图）
+
+```text
+用法: node /opt/app-runtime/check.mjs <url> --out-dir <dir> --devices=desktop[,mobile][,tablet] [--wait-ms=1500] [--full-page] [--json]
+```
+
+- **一次浏览器启动**内顺序处理各设备：`desktop` 1280×800、`tablet` 768×1024、`mobile` 390×844；`--devices` 缺省 `desktop`，逗号列表去重（保留首次出现顺序），未知设备硬失败。每个设备新建 context（`deviceScaleFactor=1`、`locale=zh-CN`、`timezoneId=Asia/Shanghai`）与 page，导航 `waitUntil:'load'`（20s 超时），等待 `--wait-ms`（默认 1500，clamp 0..30000）后截图到 `<out-dir>/<device>.png`（`--full-page` 时整页）；`--out-dir` 必填、自动创建。
+- 诊断与 `console-check.mjs` 同源：`pageErrors`/`consoleErrors` 跨设备聚合且**按文本去重**（每条 ≤ 500 字符），`failedRequests` 聚合为同形状对象（不去重）；`title` 取首个（primary）页面（≤ 300 字符）。
+- **stdout 恰好一行 JSON；始终 exit 0**。页面成功加载时输出：
+  `{ok,url,title,pageErrors,consoleErrors,failedRequests,durationMs,screenshots:[{device,path,width,height,ok,error?}]}`
+  其中 `ok` = primary 页面加载成功 且 `pageErrors` 为空 且 所有截图 `ok`（`consoleErrors`/`failedRequests` 不影响 `ok`，与 console-check 一致）；`screenshots[].path` 为绝对路径，`width`/`height` 为设备视口尺寸。
+- 单设备工具错误（某设备截图失败、非 primary 设备导航失败或主文档 HTTP ≥ 400、该设备 context/page 创建失败）：该设备 `screenshots[]` 项 `ok:false` + `error`，**继续其余设备**，整体 `ok:false`，仍输出完整 JSON。
+- 硬失败（浏览器不可用、非法 URL、缺 `--out-dir`、未知设备、primary 主文档 HTTP ≥ 400、primary 导航失败、无法创建输出目录）输出紧凑形态 `{"ok":false,"url":"...","error":"...","durationMs":n}`（不含数组/screenshots），exit 0；`HH_HARD_TIMEOUT_MS`（默认 100000）看门狗同样输出紧凑形态并 exit 0。
+
+### 3.9 `interact.mjs`（受限交互验证）
+
+```text
+用法: node /opt/app-runtime/interact.mjs <url> <plan.json> <out-dir> [--width=1280] [--height=800] [--json]
+```
+
+- plan JSON：`{steps:[...], screenshot?: true, full_page?: false}`；`steps` 最多 20 步（超过/类型错/未知动作/越界数值 → `ok:false,error`，不启动浏览器）。打开 `<url>`（视口默认 1280×800，`load` + 800ms 稳定）后顺序执行；**首个失败步骤即停止**（后续步骤不执行、不出现在 `steps[]`）。除给定 `<url>` 与 `reload` 外不做任何导航。
+- 动作：`click`、`fill`、`type`（追加输入，不清空）、`press`（`key`，可选 target）、`wait_for`（target 或 `ms`，二选一）、`expect_text`（`text` + 可选 target/`exact`/`timeout_ms`）、`expect_visible`、`expect_value`、`expect_storage`（`key` + 可选 `contains`）、`screenshot`（可选 `name`/`full_page`）、`reload`（可选 `wait_ms`，默认 1000）、`wait`（`ms`）。`timeout_ms` 默认 5000、范围 0..15000；`wait_for.ms`/`wait`/`reload.wait_ms` 范围 0..10000。
+- target 四种形式：`selector`（CSS，`.first()`）、`text`（可见文字，非精确）、`role` + 可选 `name`、`test_id`（`data-testid`）；可写嵌套 `target:{...}` 或步骤级字段（如 `{"action":"click","selector":"#go"}`）；`target` 为字符串时等价 CSS selector。`expect_text` 的 `text` 是期望文本，文本 target 须写成 `{"text":"..."}`。
+- `screenshot` 步骤写 `<out-dir>/<name>.png`（`name` 清洗为 `[a-zA-Z0-9_-]{1,40}`，缺省 `step-<n>`，`n` 为 0-based 步骤下标；清洗后不含 ASCII 字母数字（如纯中文）时回退 `step-<n>`，重名追加 `-<n>`，启用最终截图时 `final` 保留给 `final.png`）；`plan.screenshot !== false` 时最后追加 `<out-dir>/final.png`（`step:-1`，整页与否取 `plan.full_page`）。
+- 断言语义：`expect_text` 按 `trim(innerText)` 比较（`exact:true` 全等，否则包含；无 target 时取 `body`）；`expect_value` 为 `inputValue === value`；`expect_storage` 无 `contains` 时只要求 key 存在、有 `contains` 时要求值包含该子串；三者都在 `timeout_ms` 内轮询（100ms 间隔）。
+- 输出单行 JSON：`{ok,url,title,durationMs,pageErrors,consoleErrors,failedRequests,steps:[{index,action,ok,error?}],screenshots:[{path,step,ok,error?}]}`；`ok` = 页面加载成功 且 `pageErrors` 为空 且 所有已执行步骤 `ok` 且 所有截图 `ok`（`consoleErrors`/`failedRequests` 不影响 `ok`）。`steps[].index` 为 0-based plan 下标；`screenshots[].path` 为绝对路径、`step` 为对应步骤下标或 `-1`（final）；`pageErrors`/`consoleErrors`/`failedRequests` 采集方式同 console-check（不跨步骤去重）。`screenshot` 步骤失败会同时记入 `steps[]` 与 `screenshots[]` 并停止后续步骤。
+- 硬失败（缺参数、非法 URL、plan 文件不可读/非法 JSON/校验失败、输出目录不可建、浏览器不可用、导航失败、主文档 HTTP ≥ 400）输出紧凑形态 `{"ok":false,"url":"...","error":"...","durationMs":n}`，exit 0；`HH_HARD_TIMEOUT_MS` 看门狗同样输出紧凑形态并 exit 0。所有路径均先打印一行合法 JSON 再 exit 0。
+
+### 3.10 退出/健康语义小结
 
 | 场景 | 行为 |
 |---|---|
@@ -791,7 +826,7 @@ Remove-Item -Recurse -Force "$env:TEMP\hh-app-smoke", "$env:TEMP\hh-app-rt-probe
 | FR-3.3 / NFR-S3 安全边界 | 非 root 应用进程；无 docker.sock/宿主敏感挂载/平台密钥；2GB/2CPU/256PID；公网出网可用 + 私网/元数据/宿主内部阻断（含基线对照） |
 | FR-3.7 HMR | 宿主固定端口映射 + `clientPort` + polling watcher + 容器内桥；宿主 WS `connected` + `js-update` 实测 |
 | FR-3.9 依赖变更 | entrypoint 哈希同步；后端检测 `dependencyHash` 变化重启容器；失败/超时明确报错 |
-| FR-4.2/4.3/4.4 验证工具 | `console-check.mjs`/`screenshot.mjs` 契约与真实输出见 §3.6/3.7/6.8；`ok`/`pageErrors` 与后端门禁对齐；失败路径与可用性判定见 §3.6 注、§7.2 |
+| FR-4.2/4.3/4.4 验证工具 | `console-check.mjs`/`screenshot.mjs` 契约与真实输出见 §3.6/3.7/6.8；`check.mjs`/`interact.mjs` 见 §3.8/3.9；`ok`/`pageErrors` 与后端门禁对齐；失败路径与可用性判定见 §3.6 注、§7.2 |
 | FR-2.5/2.6 生成约束与持久化 | starter 以 React 函数组件 + `useState` + `localStorage` 示例示范；无 2048/待办硬编码；覆盖 `App.tsx` 兼容 |
-| 计划 §5 文件清单 | `Dockerfile`、`entrypoint.sh`、`console-check.mjs`、`screenshot.mjs`、`README.md`；starter 全部文件（含 `package-lock.json`） |
+| 计划 §5 文件清单 | `Dockerfile`、`entrypoint.sh`、`console-check.mjs`、`screenshot.mjs`、`check.mjs`、`interact.mjs`、`README.md`；starter 全部文件（含 `package-lock.json`） |
 | 计划 §5 验证 | 镜像构建、HTTP 200、容器内 build、console-check、screenshot、依赖卷、宿主无依赖、出网/阻断、无 docker.sock、降权、HMR、重启 |

@@ -69,6 +69,18 @@ class ContainerSpecTest {
     }
 
     @Test
+    void npmCacheVolumeIsMountedIntoTheNodeHomeCache() {
+        ContainerSpec spec = baseBuilder()
+                .npmCacheVolume("hh-npm-cache")
+                .build();
+
+        List<String> args = spec.toDockerArgs();
+        int mountIndex = args.indexOf("hh-npm-cache:/home/node/.npm");
+        assertThat(mountIndex).isPositive();
+        assertThat(args.get(mountIndex - 1)).isEqualTo("-v");
+    }
+
+    @Test
     void toDockerRunArgsGeneratesFullManagedRunCommand() {
         ContainerSpec spec = baseBuilder()
                 .hmrPort(20001)

@@ -73,4 +73,20 @@ public class AppExecutorConfig {
         executor.initialize();
         return executor;
     }
+
+    /**
+     * Preview prewarm tasks run independently from the bounded run executor so a prewarm
+     * waiting on container start/npm ci can never take a run worker slot.
+     */
+    @Bean("appPrewarmExecutor")
+    public ThreadPoolTaskExecutor appPrewarmExecutor() {
+        ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
+        executor.setCorePoolSize(4);
+        executor.setMaxPoolSize(8);
+        executor.setQueueCapacity(200);
+        executor.setThreadNamePrefix("app-prewarm-");
+        executor.setWaitForTasksToCompleteOnShutdown(false);
+        executor.initialize();
+        return executor;
+    }
 }

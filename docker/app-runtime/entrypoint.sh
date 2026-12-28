@@ -9,7 +9,9 @@
 #      then drop privileges to the unprivileged `node` user.
 #   3. (node phase) Sync dependencies: compare sha256(package.json + package-lock.json)
 #      with node_modules/.hh-lock-hash; run `npm ci` (or `npm install` when no lock)
-#      on mismatch with a configurable timeout (HH_INSTALL_TIMEOUT, default 300s).
+#      --no-audit --no-fund --prefer-offline on mismatch with a configurable timeout
+#      (HH_INSTALL_TIMEOUT, default 300s). --prefer-offline only prefers cached
+#      packages; npm still fetches on a cache miss.
 #   4. (node phase) Start the Vite dev server: `npm run dev -- --host 0.0.0.0 --port $APP_PORT`.
 #
 # Environment:
@@ -315,7 +317,9 @@ else
   else
     set -- npm install
   fi
-  set -- "$@" --no-audit --no-fund
+  # --prefer-offline: reuse npm cache when present (faster node_modules rebuilds);
+  # a cache miss still fetches from the registry, so cold installs keep working.
+  set -- "$@" --no-audit --no-fund --prefer-offline
 
   if command -v timeout >/dev/null 2>&1; then
     timeout --signal=TERM --kill-after=10 "$HH_INSTALL_TIMEOUT" "$@"

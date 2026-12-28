@@ -66,7 +66,7 @@ public enum AppRunStatus {
             case QUEUED -> EnumSet.of(PREPARING, FAILED, TIMED_OUT, CANCELLED);
             case PREPARING -> EnumSet.of(RUNNING, FAILED, TIMED_OUT, CANCELLED);
             case RUNNING -> EnumSet.of(VERIFYING, FAILED, TIMED_OUT, CANCELLED);
-            case VERIFYING -> EnumSet.of(SAVING, FAILED, TIMED_OUT, CANCELLED);
+            case VERIFYING -> EnumSet.of(RUNNING, SAVING, FAILED, TIMED_OUT, CANCELLED);
             case SAVING -> EnumSet.of(SUCCEEDED, FAILED, TIMED_OUT, CANCELLED);
             case SUCCEEDED, FAILED, TIMED_OUT, CANCELLED -> EnumSet.noneOf(AppRunStatus.class);
         };

@@ -180,6 +180,7 @@ class AppRunCoordinatorTest {
     private AppLockRegistry lockRegistry;
     private AppProperties properties;
     private ThreadPoolTaskExecutor runExecutor;
+    private ThreadPoolTaskExecutor prewarmExecutor;
     private TransactionTemplate transactionTemplate;
     private ScheduledExecutorService scheduler;
     private AppEventService eventService;
@@ -239,6 +240,8 @@ class AppRunCoordinatorTest {
         lockRegistry = new AppLockRegistry();
         properties = new AppProperties();
         properties.setRunTimeout(Duration.ofSeconds(5));
+        properties.setPreviewPrewarmEnabled(false);
+        properties.setGateRepairRounds(0);
         workspaceProperties = new WorkspaceProperties(tempDir.toAbsolutePath().normalize().toString());
         conversationMapper = mock(AppConversationMapper.class);
         conversationService = new AppConversationService(conversationMapper, messageMapper, roomMapper, runMapper);
@@ -248,6 +251,7 @@ class AppRunCoordinatorTest {
         attachmentMapper = mock(AppAttachmentMapper.class);
         attachmentService = new AppAttachmentService(attachmentMapper, workspaceProperties, conversationService);
         runExecutor = mock(ThreadPoolTaskExecutor.class);
+        prewarmExecutor = mock(ThreadPoolTaskExecutor.class);
         transactionTemplate = mock(TransactionTemplate.class);
         scheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
             Thread thread = new Thread(runnable, "app-coordinator-test");
@@ -443,7 +447,7 @@ class AppRunCoordinatorTest {
             return AppPreviewVO.builder().status(AppConstants.PREVIEW_STATUS_RUNNING)
                     .url("http://127.0.0.1:20001").port(20001).build();
         });
-        when(verificationService.gate(any(ChatRoomDO.class))).thenAnswer(invocation -> gateResult);
+        when(verificationService.gate(any(ChatRoomDO.class), any())).thenAnswer(invocation -> gateResult);
 
         // --- executor / transaction / agent ---
         doAnswer(invocation -> {
@@ -466,7 +470,7 @@ class AppRunCoordinatorTest {
         coordinator = new AppRunCoordinator(runMapper, versionMapper, roomMapper, messageMapper, eventService,
                 versionService, previewService, verificationService, builderAgentService, agentBuilder,
                 modelConfigService, lockRegistry, properties, runExecutor, transactionTemplate,
-                conversationService, capabilityService, attachmentService);
+                conversationService, capabilityService, attachmentService, prewarmExecutor);
     }
 
     @AfterEach
@@ -2246,6 +2250,190 @@ class AppRunCoordinatorTest {
     }
 
     // ==================================================================
+    // Gate auto-repair / evidence continuation / prewarm / drafts
+    // ==================================================================
+
+    @Test
+    void gateFailureIsFedBackToTheAgentAndRepairedWithinTheSameRun() throws Exception {
+        properties.setGateRepairRounds(2);
+        harnessAgent = mock(HarnessAgent.class);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(Flux.just(textDelta("初稿")), Flux.just(textDelta("修复完成")));
+        when(verificationService.gate(any(ChatRoomDO.class), any()))
+                .thenReturn(failingGate("检测到 1 个页面运行时错误（pageerror）"), passingGate());
+
+        SubmitRunVO submitted = coordinator.submitRun(APP_ID, request("做一个待办"));
+        tasks.get(0).run();
+
+        AppRunDO run = runs.get(submitted.getRunId());
+        assertThat(run.getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(run.getResultVersionId()).isEqualTo(V1_ID);
+        verify(verificationService, times(2)).gate(any(ChatRoomDO.class), any());
+        verify(harnessAgent, times(2)).streamEvents(any(Msg.class), any(RuntimeContext.class));
+        verify(versionService, times(1)).saveVersion(any(ChatRoomDO.class), anyString(), anyString(), anyString());
+        assertThat(rootRestores).hasSize(1);
+        assertThat(eventsFor(submitted.getRunId()))
+                .extracting(AppRunEventDO::getType)
+                .contains(AppEventType.RUN_STATUS.code());
+    }
+
+    @Test
+    void gateRepairStopsWhenSourceAndFailureDoNotChange() throws Exception {
+        properties.setGateRepairRounds(2);
+        harnessAgent = mock(HarnessAgent.class);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(Flux.just(textDelta("无进展")));
+        when(verificationService.gate(any(ChatRoomDO.class), any()))
+                .thenReturn(failingGate("检测到 1 个页面运行时错误（pageerror）"));
+
+        SubmitRunVO submitted = coordinator.submitRun(APP_ID, request("做一个待办"));
+        tasks.get(0).run();
+
+        AppRunDO run = runs.get(submitted.getRunId());
+        assertThat(run.getStatus()).isEqualTo("FAILED");
+        assertThat(run.getErrorCode()).isEqualTo("B020002");
+        verify(verificationService, times(2)).gate(any(ChatRoomDO.class), any());
+        verify(harnessAgent, times(2)).streamEvents(any(Msg.class), any(RuntimeContext.class));
+        verify(versionService, never()).saveVersion(any(), anyString(), anyString(), anyString());
+        assertThat(rootRestores).hasSize(2);
+    }
+
+    @Test
+    void gateRepairBudgetIsBoundedWhenFailuresChange() throws Exception {
+        properties.setGateRepairRounds(1);
+        harnessAgent = mock(HarnessAgent.class);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(Flux.just(textDelta("尝试修复")));
+        when(verificationService.gate(any(ChatRoomDO.class), any()))
+                .thenReturn(failingGate("失败 A"), failingGate("失败 B"), failingGate("失败 C"));
+
+        SubmitRunVO submitted = coordinator.submitRun(APP_ID, request("做一个待办"));
+        tasks.get(0).run();
+
+        AppRunDO run = runs.get(submitted.getRunId());
+        assertThat(run.getStatus()).isEqualTo("FAILED");
+        verify(verificationService, times(2)).gate(any(ChatRoomDO.class), any());
+        verify(harnessAgent, times(2)).streamEvents(any(Msg.class), any(RuntimeContext.class));
+        verify(versionService, never()).saveVersion(any(), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void agentEndingWithoutVerificationIsNudgedOnceToVerify() throws Exception {
+        properties.setGateRepairRounds(2);
+        harnessAgent = mock(HarnessAgent.class);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(Flux.just(textDelta("写完了")));
+        when(verificationService.sourceFingerprint(room)).thenReturn("fp-base", "fp-modified");
+
+        SubmitRunVO submitted = coordinator.submitRun(APP_ID, request("做一个待办"));
+        tasks.get(0).run();
+
+        AppRunDO run = runs.get(submitted.getRunId());
+        assertThat(run.getStatus()).isEqualTo("SUCCEEDED");
+        verify(harnessAgent, times(2)).streamEvents(any(Msg.class), any(RuntimeContext.class));
+        verify(verificationService, times(1)).gate(any(ChatRoomDO.class), any());
+        verify(versionService, times(1)).saveVersion(any(ChatRoomDO.class), anyString(), anyString(), anyString());
+    }
+
+    @Test
+    void noSourceChangeDoesNotTriggerVerificationNudge() throws Exception {
+        properties.setGateRepairRounds(2);
+        harnessAgent = mock(HarnessAgent.class);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(Flux.just(textDelta("无需修改")));
+        when(verificationService.sourceFingerprint(room)).thenReturn("fp-base", "fp-base");
+
+        SubmitRunVO submitted = coordinator.submitRun(APP_ID, request("看看这个应用"));
+        tasks.get(0).run();
+
+        assertThat(runs.get(submitted.getRunId()).getStatus()).isEqualTo("SUCCEEDED");
+        verify(harnessAgent, times(1)).streamEvents(any(Msg.class), any(RuntimeContext.class));
+    }
+
+    @Test
+    void failedRunSavesDraftSnapshotBeforeRestoringBaseline() throws Exception {
+        harnessAgent = mock(HarnessAgent.class);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(Flux.just(textDelta("半成品")));
+        gateResult = failingGate("检测到 1 个页面运行时错误（pageerror）");
+        when(versionService.saveDraftSnapshot(any(ChatRoomDO.class), anyString())).thenReturn(true);
+
+        SubmitRunVO submitted = coordinator.submitRun(APP_ID, request("做一个待办"));
+        tasks.get(0).run();
+
+        AppRunDO run = runs.get(submitted.getRunId());
+        assertThat(run.getStatus()).isEqualTo("FAILED");
+        verify(versionService).saveDraftSnapshot(room, submitted.getRunId());
+        assertThat(rootRestores).hasSize(2);
+    }
+
+    @Test
+    void submitWithDraftRunIdRestoresDraftInsteadOfBaseline() throws Exception {
+        harnessAgent = mock(HarnessAgent.class);
+        when(harnessAgent.streamEvents(any(Msg.class), any(RuntimeContext.class)))
+                .thenReturn(Flux.just(textDelta("继续完成")));
+        when(versionService.draftExists(room, "run-failed")).thenReturn(true);
+        when(versionService.restoreDraftToAppRoot(room, "run-failed")).thenReturn(true);
+        SubmitRunRequest request = request("继续上次的工作");
+        request.setDraftRunId("run-failed");
+
+        SubmitRunVO submitted = coordinator.submitRun(APP_ID, request);
+        tasks.get(0).run();
+
+        assertThat(runs.get(submitted.getRunId()).getDraftRunId()).isEqualTo("run-failed");
+        assertThat(runs.get(submitted.getRunId()).getStatus()).isEqualTo("SUCCEEDED");
+        verify(versionService).restoreDraftToAppRoot(room, "run-failed");
+        verify(versionService, never()).ensureAppRootMatchesVersion(room, v0);
+    }
+
+    @Test
+    void submitRejectsMissingDraftWithoutCreatingRun() {
+        when(versionService.draftExists(room, "run-missing")).thenReturn(false);
+        SubmitRunRequest request = request("继续上次的工作");
+        request.setDraftRunId("run-missing");
+
+        assertThatThrownBy(() -> coordinator.submitRun(APP_ID, request))
+                .isInstanceOf(ClientException.class)
+                .satisfies(ex -> {
+                    assertThat(((ClientException) ex).getErrorCode()).isEqualTo("A020008");
+                    assertThat(((ClientException) ex).getErrorMessage()).contains("失败草稿");
+                });
+        assertThat(runs).isEmpty();
+        verify(runExecutor, never()).execute(any(Runnable.class));
+    }
+
+    @Test
+    void prewarmEnabledRunsPreviewEnsureWithoutBlockingAgentStart() throws Exception {
+        properties.setPreviewPrewarmEnabled(true);
+        doAnswer(invocation -> {
+            ((Runnable) invocation.getArgument(0)).run();
+            return null;
+        }).when(prewarmExecutor).execute(any(Runnable.class));
+        stubAgentEvents(Flux.just(textDelta("完成")));
+
+        SubmitRunVO submitted = coordinator.submitRun(APP_ID, request("做一个待办"));
+        tasks.get(0).run();
+
+        String runId = submitted.getRunId();
+        assertThat(runs.get(submitted.getRunId()).getStatus()).isEqualTo("SUCCEEDED");
+        assertThat(previewCalls).anyMatch(call -> runId.equals(call.runId()));
+    }
+
+    private static VerifyResult failingGate(String summary) {
+        return VerifyResult.builder()
+                .buildOk(true)
+                .previewOk(true)
+                .consoleAvailable(true)
+                .consoleErrors(0)
+                .pageErrors(1)
+                .pageErrorMessages(List.of("TypeError: boom"))
+                .failedRequests(0)
+                .summary(summary)
+                .durationMs(50L)
+                .build();
+    }
+
+    // ==================================================================
     // helpers
     // ==================================================================
 
@@ -2451,6 +2639,7 @@ class AppRunCoordinatorTest {
                 .errorMessage(source.getErrorMessage())
                 .capabilities(source.getCapabilities())
                 .attachments(source.getAttachments())
+                .draftRunId(source.getDraftRunId())
                 .verification(source.getVerification())
                 .tokenUsage(source.getTokenUsage())
                 .createTime(source.getCreateTime())

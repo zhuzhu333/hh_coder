@@ -129,4 +129,25 @@ class AppVersionServiceTest {
 
         assertThat(Files.readString(appRoot.resolve("index.html"))).isEqualTo("current-v3");
     }
+
+    @Test
+    void draftSnapshotKeepsLatestTwoAndCanBeRestored() throws Exception {
+        Files.writeString(appRoot.resolve("index.html"), "draft-1");
+        versionService.saveDraftSnapshot(room, "run-1");
+        Thread.sleep(20);
+        Files.writeString(appRoot.resolve("index.html"), "draft-2");
+        versionService.saveDraftSnapshot(room, "run-2");
+        Thread.sleep(20);
+        Files.writeString(appRoot.resolve("index.html"), "draft-3");
+        versionService.saveDraftSnapshot(room, "run-3");
+
+        assertThat(versionService.listDraftRunIds(room)).containsExactly("run-3", "run-2");
+        assertThat(versionService.draftExists(USER_ID, APP_ID, "run-3")).isTrue();
+        assertThat(versionService.draftExists(USER_ID, APP_ID, "run-1")).isFalse();
+
+        Files.writeString(appRoot.resolve("index.html"), "changed-after-draft");
+        assertThat(versionService.restoreDraftToAppRoot(room, "run-3")).isTrue();
+        assertThat(Files.readString(appRoot.resolve("index.html"))).isEqualTo("draft-3");
+        verify(previewService).stopForAppRootReplace(APP_ID);
+    }
 }

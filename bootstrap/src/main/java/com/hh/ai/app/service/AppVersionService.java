@@ -43,6 +43,7 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
@@ -111,6 +112,166 @@ public class AppVersionService {
             throw new ServiceException("版本快照路径非法", AppErrorCode.APP_SNAPSHOT_FAILED);
         }
         return resolved;
+    }
+
+    // ------------------------------------------------------------------
+    // Failed-work drafts (invisible recovery snapshots; never versions)
+    // ------------------------------------------------------------------
+
+    /**
+     * Draft snapshot path: {@code {snapshotRoot}/{userId}/{appId}/drafts/{runId}.tar.gz}.
+     * Drafts share the app snapshot root (so deleting the app cleans them up) but are not
+     * listed as versions and never affect the active version.
+     */
+    public Path draftSnapshotFile(String userId, String appId, String draftRunId) {
+        return snapshotRoot()
+                .resolve(safeSegment(userId))
+                .resolve(safeSegment(appId))
+                .resolve("drafts")
+                .resolve(safeSegment(draftRunId) + ".tar.gz")
+                .normalize();
+    }
+
+    /**
+     * Saves the current application root as a draft before a failed/cancelled/timed-out run is
+     * rolled back to its baseline. Best-effort cleanup removes drafts beyond the keep count or
+     * older than {@code hh.app.draft-ttl}.
+     */
+    public boolean saveDraftSnapshot(ChatRoomDO room, String runId) {
+        if (!properties.isDraftSnapshotEnabled() || !StringUtils.hasText(runId)) {
+            return false;
+        }
+        Path appRoot = previewService.appRoot(room.getOwnerId(), room.getId());
+        if (!Files.isDirectory(appRoot)) {
+            return false;
+        }
+        Path file = draftSnapshotFile(room.getOwnerId(), room.getId(), runId);
+        snapshotSupport.createSnapshot(appRoot, file);
+        cleanupDrafts(room);
+        log.info("Failed-work draft saved. appId={}, runId={}", room.getId(), runId);
+        return true;
+    }
+
+    /** True when a draft snapshot exists for the given run of this application. */
+    public boolean draftExists(ChatRoomDO room, String draftRunId) {
+        if (room == null || !StringUtils.hasText(draftRunId)) {
+            return false;
+        }
+        return draftExists(room.getOwnerId(), room.getId(), draftRunId);
+    }
+
+    public boolean draftExists(String userId, String appId, String draftRunId) {
+        if (!StringUtils.hasText(userId) || !StringUtils.hasText(appId) || !StringUtils.hasText(draftRunId)) {
+            return false;
+        }
+        return Files.isRegularFile(draftSnapshotFile(userId, appId, draftRunId));
+    }
+
+    /**
+     * Replaces the application root with a previously saved draft snapshot (used when a new
+     * run explicitly resumes failed work). The active version is not changed; on failure the
+     * run coordinator still restores the base version.
+     */
+    public boolean restoreDraftToAppRoot(ChatRoomDO room, String draftRunId) {
+        Path draft = draftSnapshotFile(room.getOwnerId(), room.getId(), draftRunId);
+        if (!Files.isRegularFile(draft)) {
+            return false;
+        }
+        Path roomDir = previewService.roomDir(room.getOwnerId(), room.getId());
+        Path appRoot = previewService.appRoot(room.getOwnerId(), room.getId());
+        String token = UUID.randomUUID().toString().replace("-", "");
+        Path staging = roomDir.resolve("_draft_restore_" + token);
+        Path old = roomDir.resolve("_draft_old_" + token);
+        try {
+            Files.createDirectories(roomDir);
+            snapshotSupport.restoreSnapshot(draft, null, staging);
+            previewService.stopForAppRootReplace(room.getId());
+            boolean hadOld = Files.exists(appRoot);
+            if (hadOld) {
+                moveDirectory(appRoot, old);
+            }
+            try {
+                moveDirectory(staging, appRoot);
+            } catch (RuntimeException moveFailure) {
+                if (hadOld && Files.exists(old) && !Files.exists(appRoot)) {
+                    try {
+                        moveDirectory(old, appRoot);
+                    } catch (RuntimeException rollbackFailure) {
+                        log.error("Failed to roll back app root after draft restore failure. appId={}",
+                                room.getId(), rollbackFailure);
+                    }
+                }
+                throw moveFailure;
+            }
+            deleteDirectoryIfExists(old);
+            log.info("App root restored from failed-work draft. appId={}, draftRunId={}", room.getId(), draftRunId);
+            return true;
+        } catch (IOException ex) {
+            throw new ServiceException("恢复失败草稿失败：" + AppSanitizer.oneLine(ex.getMessage(), 160),
+                    ex, AppErrorCode.APP_SNAPSHOT_FAILED);
+        } catch (ServiceException ex) {
+            cleanupQuietly(staging);
+            throw ex;
+        } catch (RuntimeException ex) {
+            cleanupQuietly(staging);
+            throw new ServiceException("恢复失败草稿失败：" + AppSanitizer.oneLine(ex.getMessage(), 160),
+                    ex, AppErrorCode.APP_SNAPSHOT_FAILED);
+        }
+    }
+
+    /** Draft run ids for this app, newest first (diagnostics/tests). */
+    public List<String> listDraftRunIds(ChatRoomDO room) {
+        List<Path> files = draftFiles(room);
+        List<String> ids = new ArrayList<>();
+        for (Path file : files) {
+            String name = file.getFileName().toString();
+            if (name.endsWith(".tar.gz")) {
+                ids.add(name.substring(0, name.length() - ".tar.gz".length()));
+            }
+        }
+        return ids;
+    }
+
+    private List<Path> draftFiles(ChatRoomDO room) {
+        Path dir = snapshotRoot()
+                .resolve(safeSegment(room.getOwnerId()))
+                .resolve(safeSegment(room.getId()))
+                .resolve("drafts");
+        if (!Files.isDirectory(dir)) {
+            return List.of();
+        }
+        try (Stream<Path> stream = Files.list(dir)) {
+            return stream.filter(Files::isRegularFile)
+                    .filter(path -> path.getFileName().toString().endsWith(".tar.gz"))
+                    .sorted(Comparator.comparingLong((Path path) -> {
+                        try {
+                            return Files.getLastModifiedTime(path).toMillis();
+                        } catch (IOException ex) {
+                            return 0L;
+                        }
+                    }).reversed())
+                    .toList();
+        } catch (IOException ex) {
+            log.warn("Failed to list failed-work drafts. appId={}", room.getId(), ex);
+            return List.of();
+        }
+    }
+
+    private void cleanupDrafts(ChatRoomDO room) {
+        List<Path> files = draftFiles(room);
+        int keep = Math.max(1, properties.getDraftKeepCount());
+        long cutoff = System.currentTimeMillis() - Math.max(1L, properties.getDraftTtl().toMillis());
+        for (int i = 0; i < files.size(); i++) {
+            Path file = files.get(i);
+            try {
+                boolean tooOld = Files.getLastModifiedTime(file).toMillis() < cutoff;
+                if (i >= keep || tooOld) {
+                    Files.deleteIfExists(file);
+                }
+            } catch (IOException ex) {
+                log.warn("Failed to delete old draft snapshot. appId={}", room.getId(), ex);
+            }
+        }
     }
 
     /**

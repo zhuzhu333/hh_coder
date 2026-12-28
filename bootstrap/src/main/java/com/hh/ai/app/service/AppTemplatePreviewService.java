@@ -1433,6 +1433,7 @@ public class AppTemplatePreviewService {
                 .containerPort(CONTAINER_PORT)
                 .appRoot(output.toAbsolutePath().normalize())
                 .nodeModulesVolume(volumeNameFor(id))
+                .npmCacheVolume(properties.getNpmCacheVolume())
                 .memoryMb(properties.getMemoryMb())
                 .cpuCount(properties.getCpuCount())
                 .pidsLimit(properties.getPidsLimit())

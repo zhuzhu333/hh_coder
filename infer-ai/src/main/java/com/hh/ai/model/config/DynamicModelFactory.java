@@ -42,6 +42,14 @@ public class DynamicModelFactory {
      * standard Chat Completions {@code tool} role only accepts text content.
      */
     public OpenAIChatModel createChatModel(ModelConfigDO config, boolean visionToolMedia) {
+        return createChatModel(config, visionToolMedia, 2);
+    }
+
+    /**
+     * Creates an OpenAI-compatible chat model with an upper bound on how many recent
+     * tool-result images are kept in each formatted request (vision models).
+     */
+    public OpenAIChatModel createChatModel(ModelConfigDO config, boolean visionToolMedia, int maxToolImages) {
         log.info("Creating NEW ChatModel instance. Provider: {}, Model: {}, BaseUrl: {}", config.getProvider(),
                 config.getModelName(), config.getEndpointUrl());
         // 1. 验证参数
@@ -55,7 +63,9 @@ public class DynamicModelFactory {
                         .baseUrl(config.getEndpointUrl())
                         .modelName(config.getModelName())
                         .stream(true)
-                        .formatter(visionToolMedia ? new ToolImageChatFormatter() : new OpenAIChatFormatter())
+                        .formatter(visionToolMedia
+                                ? new ToolImageChatFormatter(maxToolImages)
+                                : new OpenAIChatFormatter())
                         .build();
         // 4. 返回统一的 OpenAiChatModel
         return model;

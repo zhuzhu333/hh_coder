@@ -58,6 +58,12 @@ public class AppRunVO {
 
     private String modelName;
 
+    /** Failed-run id whose draft this run restored (null for normal runs). */
+    private String draftRunId;
+
+    /** True when a failed-work draft snapshot is available for this run. */
+    private Boolean draftAvailable;
+
     /** Uploaded image attachment snapshots of this run; null when the run had no images. */
     private List<AppAttachmentVO> attachments;
 
