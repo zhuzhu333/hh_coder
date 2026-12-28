@@ -125,6 +125,7 @@ public class AppDeletionService {
             List<String> sessionIds = conversationService.listConversationIds(room);
             previewService.removeAppRuntime(appId);
             clearAgentSessions(room, sessionIds);
+            agentEngine.clearRoomSandboxState(appId);
 
             eventMapper.delete(Wrappers.lambdaQuery(AppRunEventDO.class)
                     .eq(AppRunEventDO::getAppId, appId));

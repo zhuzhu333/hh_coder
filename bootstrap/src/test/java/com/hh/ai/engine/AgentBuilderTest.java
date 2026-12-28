@@ -25,6 +25,7 @@ import com.hh.ai.agent.skill.dao.entity.SkillPackageDO;
 import com.hh.ai.agent.skill.dao.mapper.SkillPackageMapper;
 import com.hh.ai.config.SkillCenterProperties;
 import com.hh.ai.config.WorkspaceProperties;
+import com.hh.ai.config.sandbox.RoomScopedAgentStateStore;
 import com.hh.ai.config.sandbox.SandboxConfiguration;
 import com.hh.ai.config.sandbox.SandboxProperties;
 import com.hh.ai.config.sandbox.SafeSandboxBackedFilesystem;
@@ -34,21 +35,34 @@ import com.hh.ai.model.dao.mapper.ModelConfigMapper;
 import com.hh.ai.model.service.ModelConfigService;
 import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import io.agentscope.core.skill.SkillFilter;
+import io.agentscope.core.agent.RuntimeContext;
+import io.agentscope.core.message.ContentBlock;
+import io.agentscope.core.message.Msg;
+import io.agentscope.core.message.MsgRole;
+import io.agentscope.core.message.ToolUseBlock;
 import io.agentscope.core.state.AgentStateStore;
 import io.agentscope.core.state.JsonFileAgentStateStore;
 import io.agentscope.core.tool.Toolkit;
 import io.agentscope.extensions.model.openai.OpenAIChatModel;
 import io.agentscope.harness.agent.HarnessAgent;
 import io.agentscope.harness.agent.filesystem.spec.SandboxFilesystemSpec;
+import io.agentscope.harness.agent.memory.compaction.CompactionConfig;
+import io.agentscope.harness.agent.memory.compaction.ConversationCompactionStrategy;
+import io.agentscope.harness.agent.middleware.CompactionMiddleware;
 import io.agentscope.harness.agent.middleware.HarnessSkillMiddleware;
 import io.agentscope.harness.agent.middleware.SandboxLifecycleMiddleware;
 import io.agentscope.harness.agent.sandbox.SandboxContext;
+import io.agentscope.harness.agent.sandbox.SandboxManager;
+import io.agentscope.harness.agent.sandbox.SessionSandboxStateStore;
 import io.agentscope.harness.agent.tools.McpServerConfig;
 import io.agentscope.harness.agent.tools.ToolsConfig;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.mockito.ArgumentCaptor;
 
 import java.io.IOException;
@@ -61,6 +75,7 @@ import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -86,6 +101,7 @@ class AgentBuilderTest {
 
     @BeforeEach
     void setUp() throws IOException {
+        initTableInfo(SkillPackageDO.class, McpConfigDO.class);
         tempDir = Path.of("target", "agent-builder-test", UUID.randomUUID().toString())
                 .toAbsolutePath()
                 .normalize();
@@ -165,11 +181,19 @@ class AgentBuilderTest {
         assertThat(harnessAgent.getStateStore()).isSameAs(stateStore);
         assertThat(harnessAgent.getDelegate().journalEnabled()).isFalse();
         assertThat(readField(harnessAgent, "defaultSandboxContext", SandboxContext.class)).isNotNull();
-        assertThat(readField(harnessAgent, "sandboxLifecycleMw", SandboxLifecycleMiddleware.class)).isNotNull();
+        SandboxLifecycleMiddleware middleware =
+                readField(harnessAgent, "sandboxLifecycleMw", SandboxLifecycleMiddleware.class);
+        assertThat(middleware).isNotNull();
+        assertThat(roomScopedSandboxStoreOf(middleware).roomId()).isEqualTo("room-1");
         assertThat(harnessAgent.getDelegate().getMiddlewares())
                 .anyMatch(SandboxLifecycleMiddleware.class::isInstance);
         assertThat(harnessAgent.getWorkspaceManager().getFilesystem())
                 .isInstanceOf(SafeSandboxBackedFilesystem.class);
+
+        HarnessAgent anotherRoom = builder.build(agent, "room-2");
+        SandboxLifecycleMiddleware anotherMiddleware =
+                readField(anotherRoom, "sandboxLifecycleMw", SandboxLifecycleMiddleware.class);
+        assertThat(roomScopedSandboxStoreOf(anotherMiddleware).roomId()).isEqualTo("room-2");
     }
 
     @Test
@@ -191,6 +215,42 @@ class AgentBuilderTest {
         verify(modelConfigService).getDefaultForUser("user-1");
         verify(dynamicModelFactory).createChatModel(argThat(config -> "default-model".equals(config.getId())));
         assertThat(harnessAgent).isNotNull();
+    }
+
+    @Test
+    void configuresCompactionToWaitFor200ToolCallsWhileKeepingTheTokenTrigger() throws Exception {
+        when(modelConfigMapper.selectOne(any())).thenReturn(ModelConfigDO.builder()
+                .id("model-1")
+                .userId("user-1")
+                .build());
+        AgentDO agent = AgentDO.builder()
+                .id("agent-1")
+                .userId("user-1")
+                .name("应用构建师")
+                .modelConfigId("model-1")
+                .build();
+
+        HarnessAgent harnessAgent = builder.build(agent, "room-1");
+
+        CompactionMiddleware middleware = harnessAgent.getCompactionHook();
+        assertThat(middleware).isNotNull();
+        Field configField = CompactionMiddleware.class.getDeclaredField("config");
+        configField.setAccessible(true);
+        CompactionConfig config = (CompactionConfig) configField.get(middleware);
+        assertThat(config.getTriggerMessages()).isEqualTo(1);
+        assertThat(config.getTriggerTokens()).isZero();
+        assertThat(config.getReserved()).isEqualTo(20_000);
+        assertThat(config.getKeepTokens()).isEqualTo(-1);
+        assertThat(config.getStrategy()).isInstanceOf(ToolCallThresholdCompactionStrategy.class);
+
+        ConversationCompactionStrategy strategy = config.getStrategy();
+        RuntimeContext context = RuntimeContext.builder().userId("user-1").sessionId("room-1").build();
+        Optional<?> below = strategy.compact(new ConversationCompactionStrategy.Request(
+                context, toolCallConversation(199), "agent-1", "room-1", 1_000_000)).block();
+        Optional<?> atThreshold = strategy.compact(new ConversationCompactionStrategy.Request(
+                context, toolCallConversation(200), "agent-1", "room-1", 1_000_000)).block();
+        assertThat(below).isPresent();
+        assertThat(atThreshold).isEmpty();
     }
 
     @Test
@@ -470,6 +530,29 @@ class AgentBuilderTest {
         return type.cast(field.get(harnessAgent));
     }
 
+    private static RoomScopedAgentStateStore roomScopedSandboxStoreOf(SandboxLifecycleMiddleware middleware)
+            throws Exception {
+        Field managerField = SandboxLifecycleMiddleware.class.getDeclaredField("sandboxManager");
+        managerField.setAccessible(true);
+        SandboxManager manager = (SandboxManager) managerField.get(middleware);
+        Field stateStoreField = SandboxManager.class.getDeclaredField("stateStore");
+        stateStoreField.setAccessible(true);
+        SessionSandboxStateStore store = (SessionSandboxStateStore) stateStoreField.get(manager);
+        Field delegateField = SessionSandboxStateStore.class.getDeclaredField("stateStore");
+        delegateField.setAccessible(true);
+        return (RoomScopedAgentStateStore) delegateField.get(store);
+    }
+
+    private static List<Msg> toolCallConversation(int toolCalls) {
+        List<ContentBlock> blocks = new ArrayList<>();
+        for (int i = 0; i < toolCalls; i++) {
+            blocks.add(new ToolUseBlock("call-" + i, "execute", Map.of("command", "echo test")));
+        }
+        return List.of(
+                Msg.builder().id("user-1").role(MsgRole.USER).textContent("add a desert map").build(),
+                Msg.builder().id("assistant-tools").role(MsgRole.ASSISTANT).content(blocks).build());
+    }
+
     private static SkillFilter skillFilterOf(HarnessAgent harnessAgent) throws Exception {
         HarnessSkillMiddleware middleware = harnessAgent.getDelegate().getMiddlewares().stream()
                 .filter(HarnessSkillMiddleware.class::isInstance)
@@ -500,6 +583,15 @@ class AgentBuilderTest {
             }
         }
         return all;
+    }
+
+    private static void initTableInfo(Class<?>... entities) {
+        MybatisConfiguration configuration = new MybatisConfiguration();
+        for (Class<?> entity : entities) {
+            if (TableInfoHelper.getTableInfo(entity) == null) {
+                TableInfoHelper.initTableInfo(new MapperBuilderAssistant(configuration, ""), entity);
+            }
+        }
     }
 
     private static class CapturingSandboxConfiguration extends SandboxConfiguration {

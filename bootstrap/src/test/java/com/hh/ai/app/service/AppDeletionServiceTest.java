@@ -169,6 +169,7 @@ class AppDeletionServiceTest {
         verify(previewService).removeAppRuntime(APP_ID);
         verify(agentEngine).clearSessions(USER_ID, APP_ID, List.of(builder));
         verify(agentEngine).clearSessions(USER_ID, APP_ID + "-c1", List.of());
+        verify(agentEngine).clearRoomSandboxState(APP_ID);
         verify(eventMapper).delete(any(Wrapper.class));
         verify(runMapper).delete(any(Wrapper.class));
         verify(versionMapper).delete(any(Wrapper.class));

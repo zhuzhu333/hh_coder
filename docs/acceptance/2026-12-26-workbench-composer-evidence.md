@@ -36,7 +36,7 @@
 ### 首页（Lead）
 - `front/src/components/app/AppsHome.tsx`、`__tests__/AppsHome.test.tsx`：基础模板文案/标签/CTA/说明与空态、模板选择器空选项文案；测试断言模板卡片不含 `Vite/React/TypeScript`；模板 CTA 读取首页已填写的灵感/应用名并随创建请求发送（未填写仍走空白应用流程）。
 - `bootstrap/src/main/resources/app-template/vite-react-ts/`：`src/App.tsx`、`src/components/AppHeader.tsx`、`src/components/ReadyPanel.tsx`、`src/components/NextSteps.tsx`、`index.html` 的引导页文案去除技术栈、改为灵感宣传；保留 `AppHeader` 等组件结构与导入（E2E 05 兼容）。
-- `README-LOCAL.md`：工作台使用步骤、模板说明、§6.3 对话框挂载能力与图片。
+- `README.md`：工作台使用步骤、模板说明、§6.3 对话框挂载能力与图片。
 - `docs/2026-12-26-应用工作台布局与对话框能力设计.md`、本验收记录与 `evidence/screenshots/09-*.png`。
 
 ## 3. 自动化与浏览器验证结果

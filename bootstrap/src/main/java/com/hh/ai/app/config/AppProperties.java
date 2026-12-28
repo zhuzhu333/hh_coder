@@ -87,19 +87,19 @@ public class AppProperties {
     private int pidsLimit = 1024;
 
     /** 单 run 总超时。 */
-    private Duration runTimeout = Duration.ofMinutes(30);
+    private Duration runTimeout = Duration.ofMinutes(60);
 
     /** 自动修复最大轮数。 */
     private int maxRepairRounds = 3;
 
     /** 单 run 工具调用次数上限。 */
-    private int maxToolCalls = 300;
+    private int maxToolCalls = 500;
 
     /**
      * 应用构建师单次 run 的最大推理轮数。AgentScope/Harness 默认仅 10 轮，复杂任务会在
      * 第 10 轮被强制收尾成一份进度总结并结束本次 run，需要用户手动回复"继续"。
      */
-    private int maxAgentIters = 300;
+    private int maxAgentIters = 500;
 
     /** 截图工具回传图片块的最大 PNG 原始字节数，超过时仅返回截图产物路径。 */
     private int screenshotImageMaxBytes = 4 * 1024 * 1024;

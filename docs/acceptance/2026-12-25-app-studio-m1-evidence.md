@@ -24,7 +24,7 @@
 | 测试与工程门禁（后端单元/集成、前端组件、E2E、安全） | ✅ 完成（真实模型验收除外） | §3.1–§3.4；§4 |
 | CI 配置（GitHub Actions，失败阻断） | ✅ 配置完成，⚠️ 未在云端实际运行 | `.github/workflows/ci.yml`、`real-model.yml`；§5 |
 | 真实模型验收（2048/待办/修改/版本/刷新） | ❌ **未执行**（无 API Key） | §5.1 |
-| 文档与验收证据 | ✅ 完成 | `README-LOCAL.md`、本文档、模块 README |
+| 文档与验收证据 | ✅ 完成 | `README.md`、本文档、模块 README |
 
 ## 2. 需求覆盖矩阵（P0）
 
@@ -171,7 +171,7 @@
 | NFR-S1–S7 安全与隔离 | ✅（详见 §3.6、§6 限制） | 容器无 docker.sock/非 root 进程/资源限制/iptables/回环绑定/路径校验/脱敏 |
 | NFR-S8 SSE 认证沿用现有方式、日志脱敏、预览不带 token；P1 短时票据 | ✅（M1 沿用 `?satoken=`；`ControllerLogAspect` 不记录 query；错误/日志脱敏） | §3.6；偏差见 §6 |
 | NFR-R1–R5 持久化/不可变快照/超时收敛/互斥/不自动删版本 | ✅ | §3.1 集成；`AppSnapshotSupport`；`AppRunCoordinator`；版本保留数配置 `version-keep-count=50`（P1 清理） |
-| NFR-O1–O4 事件可追踪/无思维链/包职责/配置集中/路径 Path | ✅ | `com.hh.ai.app` 分层（controller/service/dao/runtime/support/tools/config/controller/vo/model/util）；`AppProperties` + yaml + env；`java.nio.file.Path`；`README-LOCAL` 更新 |
+| NFR-O1–O4 事件可追踪/无思维链/包职责/配置集中/路径 Path | ✅ | `com.hh.ai.app` 分层（controller/service/dao/runtime/support/tools/config/controller/vo/model/util）；`AppProperties` + yaml + env；`java.nio.file.Path`；`README` 更新 |
 | NFR 成本 | ✅ 基础：记录各阶段耗时（容器/构建/验证）；`run.token_usage` 预留未采集 | §6 |
 
 ### 成功标准/硬门槛对照（§3.2）
@@ -218,7 +218,7 @@ npm test       # vitest: 10 files / 86 tests passed
 ```
 - 组件测试（Vitest + RTL + jsdom）：`MessageList`、`PreviewFrame`（STARTING/ERROR/STOPPED/LOADING 遮罩与重试）、`VersionsPanel`（激活标记/切换 loading/活动 run 禁用）、`Workbench`（等待/运行/停止/提交/错误）、`guards`（RequireAuth/GuestOnly）、`app-events`（事件 reducer/回放/工具卡/verification）、`messages`、`preview`、`useAppRunEvents`。网络/EventSource 为 mock/替身（真实性标注见 §4）。
 - 旧聊天室/Vite 残留已删除（`vite.config.ts`、`index.html`、`react-router-dom`、`src/pages/**`、`src/router/**`、`ChatView/RoomList/WorkspacePanel` 等）；`vite` 仅作为 Vitest 工具链 devDependency。
-- `front/README.md` 已更新；`README-LOCAL.md` 已更新。
+- `front/README.md` 已更新；`README.md` 已更新。
 
 ### 3.3 应用运行时镜像（T2）
 
@@ -312,7 +312,7 @@ npm test       # vitest: 10 files / 86 tests passed
 
 ### 5.1 真实模型验收（S1/S3 真实模型部分、DoD §4）——**未执行**
 - 原因：本次交付环境没有可用的真实编码模型 API Key（需求 §8.1 要求真实模型验收使用可用编码模型 API Key，密钥不入库/不打印）。未伪造、未用脚本化模型结果冒充。
-- 已执行替代：脚本化模型 E2E 走完整真实链路（仅替换模型调用边界），验证 2048/待办/修改/版本/刷新/取消/失败；平台侧模型调用协议由 mock 兼容 OpenAI 流式 `tool_calls`；真实模型可用时按 `README-LOCAL.md` §6 与 `.github/workflows/real-model.yml` 执行并记录证据。
+- 已执行替代：脚本化模型 E2E 走完整真实链路（仅替换模型调用边界），验证 2048/待办/修改/版本/刷新/取消/失败；平台侧模型调用协议由 mock 兼容 OpenAI 流式 `tool_calls`；真实模型可用时按 `README.md` §6 与 `.github/workflows/real-model.yml` 执行并记录证据。
 - 未执行影响：真实模型生成 2048/待办的质量、修改保真度、耗时（NFR-P5）与真实源码评审未取得本次证据；构建 Agent 提示词与平台工具在真实模型下的稳定性未验证。
 
 ### 5.2 GitHub Actions 云端运行——**未执行**
@@ -334,7 +334,7 @@ npm test       # vitest: 10 files / 86 tests passed
 
 ## 6. 已知限制与与需求的偏差
 
-1. **P1 项未实现 / 后续范围**（需求已列为 P1，不阻塞 M1）：模板中心（模板列表/管理页）/Remix、版本标签/diff/下载/删除/保留策略、应用级模型覆盖、附件输入、分享/发布/生产预览网关、token 用量/成本看板、Monaco 代码视图、设备宽度切换/深色主题、Next SSR 增强/短时 SSE 票据。**`/console/templates`（模板中心）仍未提供；但模板体验页 `/console/templates/{templateId}` 已由「体验模板」功能提供**（见本文 §9 与 `README-LOCAL.md` §6.1；体验页 ≠ 模板中心/Remix），首页「应用模板」栏目卡片与「体验模板」入口可用。`DELETE /apps/{appId}`（应用删除/级联清理）与应用重命名已在当前工作区基线提供（`AppController` 的 `DELETE`/`PATCH`、`AppDeletionService`、`AppService.updateApp`；`README-LOCAL.md` §6.3/§6.5 已说明）；本次 07 用例真实执行了删除来源应用并断言其容器/工作区被清理、模板快照/缩略图/模板预览保留（§9）。
+1. **P1 项未实现 / 后续范围**（需求已列为 P1，不阻塞 M1）：模板中心（模板列表/管理页）/Remix、版本标签/diff/下载/删除/保留策略、应用级模型覆盖、附件输入、分享/发布/生产预览网关、token 用量/成本看板、Monaco 代码视图、设备宽度切换/深色主题、Next SSR 增强/短时 SSE 票据。**`/console/templates`（模板中心）仍未提供；但模板体验页 `/console/templates/{templateId}` 已由「体验模板」功能提供**（见本文 §9 与 `README.md` §6.1；体验页 ≠ 模板中心/Remix），首页「应用模板」栏目卡片与「体验模板」入口可用。`DELETE /apps/{appId}`（应用删除/级联清理）与应用重命名已在当前工作区基线提供（`AppController` 的 `DELETE`/`PATCH`、`AppDeletionService`、`AppService.updateApp`；`README.md` §6.3/§6.5 已说明）；本次 07 用例真实执行了删除来源应用并断言其容器/工作区被清理、模板快照/缩略图/模板预览保留（§9）。
 2. **真实模型验收未执行**（§5.1）；2048/待办/深色+撤销的真实模型生成质量与耗时未验证。
 3. **CI 未云端运行**（§5.2）；`real-model.yml` 未运行。
 4. **Docker Desktop 回环绑定不足**：PG/Redis/后端已绑 `127.0.0.1`，但无防火墙容器仍可经 `host.docker.internal` 访问（基线实测）；有效阻断依赖运行时 entrypoint 的 iptables 出网防火墙（`--cap-add=NET_ADMIN` + 默认 root 启动→降权）。`HH_APP_EGRESS_MODE=off` 仅用于排障，会失去私网隔离；生产/CI 必须保持 `public`。Windows 上 `--cap-add=NET_ADMIN` 实测可用；若环境禁止该能力，entrypoint 告警并继续，此时仅回环绑定（不足以阻断 host.docker.internal）。
@@ -360,7 +360,7 @@ npm test       # vitest: 10 files / 86 tests passed
 |---|---|
 | 本验收证据 | `docs/acceptance/2026-12-25-app-studio-m1-evidence.md` |
 | 任务拆分与接口契约 | `docs/superpowers/plans/2026-12-25-app-studio-m1-tasks.md` |
-| 本地启动/镜像/迁移/测试/真实验收步骤 | `README-LOCAL.md` |
+| 本地启动/镜像/迁移/测试/真实验收步骤 | `README.md` |
 | 运行时镜像设计、验证命令与实测输出、安全/出网/已知限制 | `docker/app-runtime/README.md` |
 | 后端新增测试与集成结果、覆盖矩阵、复跑命令 | `bootstrap/src/test/java/com/hh/ai/app/README.md` |
 | 平台前端说明 | `front/README.md` |
@@ -385,14 +385,14 @@ npm test       # vitest: 10 files / 86 tests passed
 |---|---|---|
 | 1. 所有 P0 功能有实现与验证记录 | ✅（真实模型部分除外） | 见 §2/§3；P1 项明确标注 |
 | 2. 现有后端测试仍通过；新增单测/集成/前端/E2E 通过；CI 真实运行并失败阻断；真实性标注完整 | ⚠️ 本地全部通过；**CI 未云端运行** | §3、§4、§5.2；CI 配置无吞失败 |
-| 3. JDK25 `mvn -B verify` 通过；Next 迁移/Atoms/管理页/旧页面废弃；Node24 lint/build/test 通过；README-LOCAL 更新 | ✅（`mvn -B verify` 等价于 `mvn -B test` + 打包；测试通过；`-DskipTests` 打包成功；完整 `mvn -B verify` 可在最终验收环境复跑） | §3.1/§3.2；`README-LOCAL.md` |
+| 3. JDK25 `mvn -B verify` 通过；Next 迁移/Atoms/管理页/旧页面废弃；Node24 lint/build/test 通过；README 更新 | ✅（`mvn -B verify` 等价于 `mvn -B test` + 打包；测试通过；`-DskipTests` 打包成功；完整 `mvn -B verify` 可在最终验收环境复跑） | §3.1/§3.2；`README.md` |
 | 4. 真实模型验收通过（2048/待办/修改/刷新/版本；模型/commit/runId/截图） | ❌ **未执行**（无 API Key） | §5.1 |
 | 5. 源码确认平台与生成应用使用 React 组件与状态管理；无专用硬编码；模板通用 | ✅（平台 + fixture 源码；真实模型生成物未执行） | §2 FR-2.5/FR-10；`front/src/components/**`、`e2e/fixtures/**` |
 | 6. 真实 Docker 沙箱运行、iframe 预览、宿主无执行、无 docker.sock/密钥/平台数据访问、公网可用+内部不可达、固定端口稳定 | ✅ | §3.3、§3.6；E2E 02/06 |
 | 7. 版本快照不可变/可恢复/切换；失败/超时/取消/重启不丢版本不卡死；localStorage 刷新保留 | ✅ | §3.1 集成；E2E 02/04/05 |
 | 8. 过程记录（run/事件/验证）与可读错误完整；管理页与后端无回归；旧聊天页面不再提供 | ✅ | §2/§3；E2E 01/02/05 |
 | 9. 安全边界检查通过；PG/Redis 端口隔离；预览 token 不泄漏；仓库无真实密钥 | ✅ | §3.6；仓库无真实模型密钥（mock key 仅测试） |
-| 10. 文档、迁移、CI 配置与验收证据齐全；评审可按 README 复现 | ✅（CI 未云端运行；真实模型验收未执行） | 本文档、`README-LOCAL.md`、模块 README、迁移 SQL、CI YAML |
+| 10. 文档、迁移、CI 配置与验收证据齐全；评审可按 README 复现 | ✅（CI 未云端运行；真实模型验收未执行） | 本文档、`README.md`、模块 README、迁移 SQL、CI YAML |
 
 **总体结论**：M1 的 P0 工程闭环（应用工坊创建—生成—预览—修改—版本—刷新恢复—失败/取消恢复—真实 Docker 沙箱—Next.js 迁移与 Atoms 主界面—测试与 CI 配置）已实现并在本地真实验证；**真实模型验收（S1/S3 真实部分与 DoD §4）与 GitHub Actions 云端运行是本次仅有的两项未执行项**，原因与替代验证已在 §5 如实说明；其余已知限制/偏差均已列出（§6），不构成 M1 核心闭环阻断。
 
@@ -410,7 +410,7 @@ npm test       # vitest: 10 files / 86 tests passed
 | 后端（T1/T2） | `t_app_template_preview` 幂等迁移（`2026-12-25-app-template-preview.sql` + `01-schema.sql` 同步）；`AppTemplatePreviewDO/Mapper/VO`；`AppPreviewPortAllocator`（共享端口分配：应用从低到高/模板从高到低、两表+预留+OS 探测）；`AppTemplatePreviewService`（异步单飞启动、`refresh=false` 只读+续期、staging 还原+`tree_hash` 校验+原子替换、容量 LRU、空闲回收、重启对账、`removeTemplatePreview` 契约）；`GET /app-templates/{id}`、`GET /app-templates/{id}/preview`（`Cache-Control: no-store`）；`ContainerSpec.kind` + `hh.app.kind=template-preview` 标签；`AppRecoveryRunner` 追加模板预览对账；`AppProperties` 新增 `HH_APP_TEMPLATE_PREVIEW_IDLE_TTL`（默认 `PT30M`）/`HH_APP_TEMPLATE_PREVIEW_MAX_COUNT`（默认 `4`） |
 | 前端（T4） | `/console/templates/[templateId]` 路由 + `TemplateExperience` + `useTemplatePreview`（状态机/轮询/60s 续期/Abort/generation）；`PreviewFrame` 参数化 `variant='template'`/`paused`/`onIframeLoad`（默认 app 变体不变）；首页模板卡片重构（主区域 `Link`→体验页、`体验模板` 入口、`选用/已选择` toggle、`使用模板` 直建、`app-template-use-error`）；`ConsoleShell` 模板前缀高亮；样式；组件测试 |
 | E2E（T5） | `e2e/tests/07-template-experience.spec.ts`（10 个用例，真实后端+真实 Docker+真实前端+脚本化模型）；`e2e/lib/api.ts` 模板/预览 helper 与 `createApp(templateId)`（超时 480s，与前端 `CREATE_APP_TIMEOUT_MS` 对齐）；`e2e/lib/ui.ts` 模板卡片/体验页 helper；`e2e/lib/docker.ts` 真实容器断言；`e2e/global-setup.ts` 透传模板预览 TTL/LRU env（默认不注入，不改变既有默认行为） |
-| 文档（T5） | 本 §9；`README-LOCAL.md`（配置/操作步骤 §6.1/FAQ §8/已知限制 §9）；`front/README.md`（路由/卡片与体验页交互/testid/测试）；`e2e/README.md`（07 用例说明、运行结果、未执行项） |
+| 文档（T5） | 本 §9；`README.md`（配置/操作步骤 §6.1/FAQ §8/已知限制 §9）；`front/README.md`（路由/卡片与体验页交互/testid/测试）；`e2e/README.md`（07 用例说明、运行结果、未执行项） |
 
 ### 9.2 E2E 07 运行结果（真实执行）
 

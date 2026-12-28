@@ -174,6 +174,7 @@ public class ChatRoomServiceImpl implements ChatRoomService {
         chatMessageMapper.delete(Wrappers.lambdaQuery(ChatMessageDO.class)
                 .eq(ChatMessageDO::getRoomId, room.getId()));
         agentEngine.clearSessions(room.getOwnerId(), room.getId(), roomAgents);
+        agentEngine.clearRoomSandboxState(room.getId());
         deleteRoomWorkspace(room);
         roomSseHub.complete(room.getId());
         chatRoomMapper.deleteById(room.getId());

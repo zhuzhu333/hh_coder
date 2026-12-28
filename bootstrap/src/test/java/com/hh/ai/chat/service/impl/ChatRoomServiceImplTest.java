@@ -291,6 +291,7 @@ class ChatRoomServiceImplTest {
 
         verify(messageMapper).delete(any());
         verify(agentEngine).clearSessions("user-1", "room-1", List.of(agent));
+        verify(agentEngine).clearRoomSandboxState("room-1");
         verify(roomMapper).deleteById("room-1");
         assertThat(roomWorkspace).doesNotExist();
     }

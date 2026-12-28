@@ -40,3 +40,6 @@ build/
 
 ### Mac OS ###
 .DS_Store
+
+### Local machine config (paths, proxy, private domains) ###
+LOCAL-SETUP.md
