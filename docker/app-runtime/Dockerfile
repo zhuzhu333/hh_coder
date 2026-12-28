@@ -18,7 +18,8 @@
 ARG BASE_IMAGE=public.ecr.aws/docker/library/node:24-bookworm-slim
 FROM ${BASE_IMAGE}
 
-# Pinned headless-browser driver used by console-check.mjs / screenshot.mjs.
+# Pinned headless-browser driver used by console-check.mjs / screenshot.mjs /
+# check.mjs / interact.mjs.
 # (System Chromium is installed from Debian; playwright-core drives it via CDP,
 # so no Playwright browser download is needed and the image stays reproducible.)
 ARG PLAYWRIGHT_CORE_VERSION=1.66.1
@@ -41,7 +42,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     npm_config_audit=false
 
 # System packages:
-#   chromium + fonts  -> headless browser for console-check.mjs / screenshot.mjs
+#   chromium + fonts  -> headless browser for console-check.mjs / screenshot.mjs / check.mjs / interact.mjs
 #   iptables/iproute2 -> egress firewall (applied by entrypoint.sh when run with --cap-add=NET_ADMIN)
 #   curl              -> outbound connectivity checks / app tooling
 #   procps, util-linux, netcat-openbsd -> process inspection, privilege drop (setpriv), diagnostics
@@ -104,11 +105,14 @@ ENV NPM_CONFIG_FETCH_RETRIES=5 \
     NPM_CONFIG_FETCH_TIMEOUT=120000
 
 # Entrypoint + verification scripts (LF line endings enforced defensively).
-COPY entrypoint.sh console-check.mjs screenshot.mjs /opt/app-runtime/
+COPY entrypoint.sh console-check.mjs screenshot.mjs check.mjs interact.mjs /opt/app-runtime/
 RUN sed -i 's/\r$//' /opt/app-runtime/entrypoint.sh \
  && sed -i 's/\r$//' /opt/app-runtime/console-check.mjs \
  && sed -i 's/\r$//' /opt/app-runtime/screenshot.mjs \
+ && sed -i 's/\r$//' /opt/app-runtime/check.mjs \
+ && sed -i 's/\r$//' /opt/app-runtime/interact.mjs \
  && chmod 0755 /opt/app-runtime/entrypoint.sh /opt/app-runtime/console-check.mjs /opt/app-runtime/screenshot.mjs \
+      /opt/app-runtime/check.mjs /opt/app-runtime/interact.mjs \
  && mkdir -p /app /home/node/.npm /home/node/.cache \
  && chown -R node:node /home/node
 
@@ -120,6 +124,6 @@ EXPOSE 5173
 #   - chown the node_modules volume to `node`,
 #   - then drop privileges to the unprivileged `node` user and run the app there.
 # The backend never passes --user=root to the app process; `docker exec` commands
-# (npm run build, console-check, screenshot) run as root inside the container by
-# default, while the dev server and npm install run as `node`.
+# (npm run build, console-check, screenshot, check, interact) run as root inside the
+# container by default, while the dev server and npm install run as `node`.
 ENTRYPOINT ["/opt/app-runtime/entrypoint.sh"]

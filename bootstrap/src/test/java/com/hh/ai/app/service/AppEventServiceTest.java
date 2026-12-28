@@ -117,6 +117,22 @@ class AppEventServiceTest {
         scheduler.shutdownNow();
     }
 
+    @Test
+    void seqIsCachedInMemoryAfterTheFirstAppendAndResetByForgetRun() {
+        service.append(APP_ID, RUN_ID, AppEventType.TEXT_DELTA, null, null, Map.of("text", "a"));
+        service.append(APP_ID, RUN_ID, AppEventType.TEXT_DELTA, null, null, Map.of("text", "b"));
+        service.append(APP_ID, RUN_ID, AppEventType.TEXT_DELTA, null, null, Map.of("text", "c"));
+
+        verify(eventMapper, times(1)).selectMaxSeq(RUN_ID);
+        assertThat(stored).extracting(AppRunEventDO::getSeq).containsExactly(1, 2, 3);
+
+        service.forgetRun(RUN_ID);
+        service.append(APP_ID, RUN_ID, AppEventType.TEXT_DELTA, null, null, Map.of("text", "d"));
+
+        verify(eventMapper, times(2)).selectMaxSeq(RUN_ID);
+        assertThat(stored).extracting(AppRunEventDO::getSeq).containsExactly(1, 2, 3, 4);
+    }
+
     // ------------------------------------------------------------------
     // seq assignment
     // ------------------------------------------------------------------

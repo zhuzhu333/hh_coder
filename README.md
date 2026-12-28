@@ -92,6 +92,16 @@ java -jar bootstrap\target\bootstrap-1.0-SNAPSHOT.jar
   - `HH_APP_PREVIEW_GATEWAY_TOKEN`（默认空）：内部预览目标查询接口与本地预览网关之间的共享令牌；公网模式必填。接口 `GET /api/hh/internal/preview-target/{id}` 仅接受回环来源且令牌一致（常量时间比较）的请求，否则返回 403。
   - `HH_APP_CONTAINER_IDLE_TTL`（默认 `PT30M`）、`HH_APP_CONTAINER_START_TIMEOUT`（`PT60S`）、`HH_APP_NPM_INSTALL_TIMEOUT`（`PT300S`）
 - `HH_APP_RUN_TIMEOUT`（`PT60M`）、`HH_APP_MAX_REPAIR_ROUNDS`（3）、`HH_APP_MAX_TOOL_CALLS`（500）、`HH_APP_MAX_AGENT_ITERS`（500）、`HH_APP_TOOL_TIMEOUT`（`PT120S`）、`HH_APP_BUILD_TIMEOUT`（`PT180S`）
+- 应用构建师验证/自动完成相关配置：
+  - `HH_APP_GATE_REPAIR_ROUNDS`（默认 2）：平台门禁未通过时，在同一次 run 内把门禁错误回喂给 Agent 自动修复的最大轮数（源码与错误摘要连续不变时提前停止）；最终仍不通过才恢复基线版本失败。
+  - `HH_APP_TOOL_RESULT_CACHE_ENABLED`（默认 true）：同一 run 内按源码指纹/参数缓存 `app_verify`/`app_console`/`app_screenshot`/`app_typecheck` 结果，重复调用直接返回缓存；失败修复轮次只在源码指纹变化后的失败时递增。
+  - `HH_APP_EVENT_DELTA_FLUSH_MS`（默认 150）：流式文本 `text_delta` 事件合并落库的时间窗（同时按 1500 字符上限切分）。
+  - `HH_APP_CONSOLE_WAIT_DEFAULT_MS`（默认 1500）/ `HH_APP_CONSOLE_WAIT_MAX_MS`（默认 30000）：页面检查默认/最大 `wait_ms`。
+  - `HH_APP_SCREENSHOT_IMAGE_MAX_BYTES`（默认 1048576）、`HH_APP_SCREENSHOT_IMAGE_MAX_EDGE`（默认 1280）、`HH_APP_SCREENSHOT_RETAIN_IMAGES`（默认 2）：回传视觉模型的截图压缩上限、最长边和会话内保留的最近工具截图数量。
+  - `HH_APP_PREVIEW_PREWARM_ENABLED`（默认 true）：run 开始时后台并行预热预览容器，不阻塞 Agent 首轮推理。
+  - `HH_APP_NPM_CACHE_VOLUME`（默认 `hh-npm-cache`）：运行时容器共享的 npm 缓存命名卷（挂载到 `/home/node/.npm`），空则禁用；entrypoint 使用 `--prefer-offline`。
+  - `HH_APP_DRAFT_SNAPSHOT_ENABLED`（默认 true）、`HH_APP_DRAFT_KEEP_COUNT`（默认 2）、`HH_APP_DRAFT_TTL`（默认 `PT168H`）：最终失败/取消/超时前保存失败工作草稿（不进入版本列表、不影响激活版本）；`POST /apps/{appId}/runs` 可带 `draftRunId` 从指定失败草稿继续，`GET /apps/{appId}/runs/{runId}` 的失败运行会返回 `draftAvailable`，工作台据此显示「从失败草稿继续」入口。
+- 构建师工具（详细参数说明见 `prompts/app-builder.md` 与 `docker/app-runtime/README.md`）：`app_check`（一次完成完整构建+页面控制台检查+多设备截图）、`app_interact`（最多 20 步的点击/输入/按键/断言/刷新交互验证）、`app_typecheck`（仅增量 TypeScript 检查）、`app_screenshot` 支持 `device=desktop/tablet/mobile`、`full_page`、`scroll_y`、`selector`。所有平台工具仍只绑定当前应用。
 - `HH_APP_MEMORY_MB`（2048）、`HH_APP_CPU_COUNT`（2）、`HH_APP_PIDS_LIMIT`（1024）、`HH_APP_MAX_CONCURRENT_RUNS`（2）
   - `HH_APP_EGRESS_MODE`（默认 `public`；`off` 可关闭容器出网防火墙，不推荐）
   - `HH_APP_SNAPSHOT_DIR`（默认空 → `{hh.workspace.base-dir}/_app_versions`）、`HH_APP_DOCKER_COMMAND`（默认 `docker`）
@@ -284,6 +294,7 @@ npm run dev        # 或生产模式：npm run build; npm run start
 - **模板快照/缩略图为唯一可信源**：预览工作区 `_template_previews/{id}/output` 由 `{workspace}/_app_versions/_templates/{userId}/{templateId}.tar.gz` 只读还原（校验 `tree_hash`）；模板快照缺失/损坏时不会启动容器（`A020012`），修复快照后可恢复；模板后续更新（`tree_hash` 变化）会自动重建工作区并复用原端口。
 - 应用运行时出网默认允许公网（npm 安装与运行期网络），私网/元数据/宿主内部通过容器内 iptables + 回环绑定阻断；出网代理/allowlist 为 P1。
 - 应用 SSE 沿用 `?satoken=` 认证方式（EventSource 限制），预览 URL 不携带 token；日志对 satoken/密钥/路径做脱敏；P1 可升级短时票据。
-- 自动修复轮次按“最多 3 次失败验证”执行；达到后 `app_verify` 返回 `blocked`，平台最终门禁仍会独立验证；若 Agent 已修复则仍可成功保存版本。
+- 构建失败自动修复轮次按“源码指纹变化后的失败验证”计数，最多 `max-repair-rounds` 次；达到后 `app_verify`/`app_check` 返回 `blocked`，平台最终门禁仍会独立验证。同一 run 内门禁失败可自动回喂修复（`gate-repair-rounds`），期间保留 `output` 与预览的最新代码、不保存中间版本；最终仍失败/取消/超时才恢复基线版本，并在回退前保存失败草稿。
+- 平台最终门禁要求：完整构建成功、预览 HTTP 200、无 `pageerror`、无应用同源资源 HTTP 4xx/5xx 失败（favicon 等噪声除外）；console.error 与失败请求计数仍记录但不单独阻断。构建/控制台结果在源码指纹未变且等待时间满足默认要求时复用同一 run 的工具验证结果。
 - 预览源固定宿主端口仍为默认本地模式；公网预览通过可选本地预览网关 + Cloudflare Tunnel 启用（见 §6.2），公网模式默认关闭 HMR，仍复用 Vite dev server。
 - 符号链接快照用例在 Windows 无创建权限时自动跳过（Linux CI 可执行）。

@@ -50,7 +50,8 @@ public class AppSchemaInitializer implements ApplicationRunner, Ordered {
             "sql/2026-12-25-app-template-preview.sql",
             "sql/2026-12-25-model-vision.sql",
             "sql/2026-12-26-app-conversation.sql",
-            "sql/2026-12-26-app-composer.sql"
+            "sql/2026-12-26-app-composer.sql",
+            "sql/2026-12-28-app-run-draft.sql"
     };
 
     private final DataSource dataSource;

@@ -85,6 +85,9 @@ public class ContainerSpec {
     /** node_modules 命名卷名，如 {@code hh-app-{appId}-modules}。 */
     private String nodeModulesVolume;
 
+    /** 共享 npm 缓存命名卷（挂载到 /home/node/.npm），为空则不挂载。 */
+    private String npmCacheVolume;
+
     /** 内存限制（MB），默认 2048。 */
     @Builder.Default
     private int memoryMb = 2048;
@@ -183,6 +186,10 @@ public class ContainerSpec {
         if (!isBlank(nodeModulesVolume)) {
             args.add("-v");
             args.add(nodeModulesVolume.trim() + ":/app/node_modules");
+        }
+        if (!isBlank(npmCacheVolume)) {
+            args.add("-v");
+            args.add(npmCacheVolume.trim() + ":/home/node/.npm");
         }
         args.add("-e");
         args.add("VITE_HMR_PORT=" + (hmrEnabled ? effectiveHmrPort : ""));

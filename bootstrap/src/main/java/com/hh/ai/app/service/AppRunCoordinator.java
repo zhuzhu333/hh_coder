@@ -38,7 +38,9 @@ import com.hh.ai.app.enums.AppErrorCode;
 import com.hh.ai.app.enums.AppEventType;
 import com.hh.ai.app.enums.AppRunStatus;
 import com.hh.ai.app.model.AttachmentPayload;
+import com.hh.ai.app.model.AppVerificationLedger;
 import com.hh.ai.app.model.BuildResult;
+import com.hh.ai.app.model.ConsoleResult;
 import com.hh.ai.app.model.VerifyResult;
 import com.hh.ai.app.support.AppUserMessageBuilder;
 import com.hh.ai.app.tools.AppTools;
@@ -123,6 +125,7 @@ public class AppRunCoordinator {
     private final AppLockRegistry lockRegistry;
     private final AppProperties properties;
     private final ThreadPoolTaskExecutor runExecutor;
+    private final ThreadPoolTaskExecutor prewarmExecutor;
     private final TransactionTemplate transactionTemplate;
     private final AppConversationService conversationService;
     private final AppCapabilityService capabilityService;
@@ -147,7 +150,8 @@ public class AppRunCoordinator {
                              TransactionTemplate transactionTemplate,
                              AppConversationService conversationService,
                              AppCapabilityService capabilityService,
-                             AppAttachmentService attachmentService) {
+                             AppAttachmentService attachmentService,
+                             @Qualifier("appPrewarmExecutor") ThreadPoolTaskExecutor prewarmExecutor) {
         this.runMapper = runMapper;
         this.versionMapper = versionMapper;
         this.roomMapper = roomMapper;
@@ -166,6 +170,7 @@ public class AppRunCoordinator {
         this.conversationService = conversationService;
         this.capabilityService = capabilityService;
         this.attachmentService = attachmentService;
+        this.prewarmExecutor = prewarmExecutor;
     }
 
     // ------------------------------------------------------------------
@@ -273,6 +278,12 @@ public class AppRunCoordinator {
         if (!StringUtils.hasText(baseVersionId)) {
             throw new ClientException("应用缺少可用版本，请重新创建应用", AppErrorCode.APP_INVALID_REQUEST);
         }
+        String draftRunId = StringUtils.hasText(request.getDraftRunId())
+                ? request.getDraftRunId().trim() : null;
+        if (draftRunId != null && (draftRunId.length() > 64
+                || !versionService.draftExists(latestRoom, draftRunId))) {
+            throw new ClientException("指定的失败草稿不存在", AppErrorCode.APP_INVALID_REQUEST);
+        }
         // Run-scoped Skill / MCP mounts: an explicit request list replaces the conversation
         // mount ([] clears it); an absent (null) list keeps whatever the conversation mounts.
         // Both paths are validated strictly here (A020016 / A020017) before any run row exists.
@@ -323,6 +334,7 @@ public class AppRunCoordinator {
                         .modelName(defaultModel.getModelName())
                         .capabilities(capabilitiesJson)
                         .attachments(attachmentsJson)
+                        .draftRunId(draftRunId)
                         .createTime(now)
                         .updatedTime(now)
                         .build();
@@ -495,6 +507,14 @@ public class AppRunCoordinator {
                         AppRunStatus.FAILED, null, null, SERVER_RESTARTED_CODE, SERVER_RESTARTED_MESSAGE);
                 ChatRoomDO room = roomMapper.selectById(run.getRoomId());
                 if (room != null) {
+                    if (properties.isDraftSnapshotEnabled()) {
+                        try {
+                            versionService.saveDraftSnapshot(room, run.getId());
+                        } catch (RuntimeException ex) {
+                            log.warn("Failed to save draft for interrupted run. appId={}, runId={}",
+                                    room.getId(), run.getId(), ex);
+                        }
+                    }
                     try {
                         versionService.ensureActiveFiles(room);
                     } catch (RuntimeException ex) {
@@ -599,11 +619,19 @@ public class AppRunCoordinator {
                 }
             }
 
-            // PREPARING: ensure application root == base version and runtime is available.
+            // PREPARING: ensure application root == base version; start the preview container
+            // in parallel with the first model turns when prewarm is enabled.
             transition(run, AppRunStatus.PREPARING, "PREPARING_SANDBOX", "正在准备应用运行环境与沙箱", true);
             try {
-                versionService.ensureAppRootMatchesVersion(room, baseVersion);
-                previewService.ensurePreview(appId, userId, runId);
+                if (StringUtils.hasText(run.getDraftRunId())) {
+                    if (!versionService.restoreDraftToAppRoot(room, run.getDraftRunId())) {
+                        throw new ServiceException("失败草稿不存在或已清理，无法继续",
+                                AppErrorCode.APP_SNAPSHOT_FAILED);
+                    }
+                } else {
+                    versionService.ensureAppRootMatchesVersion(room, baseVersion);
+                }
+                startPreviewPrewarm(appId, userId, runId, active);
             } catch (RuntimeException ex) {
                 if (active.cancelRequested.get()) {
                     finalizeTerminal(run, active, room, baseVersion, AppRunStatus.CANCELLED, "CANCELLED",
@@ -620,11 +648,14 @@ public class AppRunCoordinator {
                         CANCELLED_MESSAGE, null);
                 return;
             }
+            active.baseFingerprint = safeFingerprint(room);
+            AppVerificationLedger ledger = new AppVerificationLedger();
+            active.ledger = ledger;
 
             // Build the agent with run-scoped platform tools; mounted Skill/MCP ids add to the
             // builder agent's own binding for this run only (never persisted on the agent row).
             AppTools appTools = new AppTools(appId, runId, userId, builder.getId(), builder.getName(),
-                    room, previewService, verificationService, eventService, properties, builderVision);
+                    room, previewService, verificationService, eventService, properties, builderVision, ledger);
             Toolkit toolkit = new Toolkit();
             toolkit.registerTool(appTools);
             HarnessAgent harnessAgent;
@@ -663,6 +694,9 @@ public class AppRunCoordinator {
             // RUNNING: stream the agent; events are persisted by AppEventService before broadcast.
             // The conversation id is the Agent session id: a new conversation starts with an
             // empty model context while still sharing the app-level workspace ({@code appId}).
+            // The loop below supports two bounded continuations inside the same run:
+            //   1) an evidence nudge when the agent ended without verifying its latest edits;
+            //   2) gate repair rounds that feed platform gate failures back to the same agent.
             RuntimeContext context = RuntimeContext.builder()
                     .sessionId(sessionId)
                     .userId(userId)
@@ -670,72 +704,87 @@ public class AppRunCoordinator {
             final AppRunDO eventRun = run;
             // TextBlock(prompt + 图片说明) + one ImageBlock(Base64Source) per uploaded image.
             UserMessage userMessage = AppUserMessageBuilder.build(run.getPrompt(), attachmentPayloads);
-            Disposable subscription = harnessAgent.streamEvents(userMessage, context)
-                    .doOnNext(event -> handleAgentEvent(eventRun, active, event))
-                    .doOnError(ex -> {
-                        active.error.compareAndSet(null, ex);
-                        log.warn("App agent stream failed. appId={}, runId={}", appId, runId, ex);
-                    })
-                    .doFinally(signal -> active.latch.countDown())
-                    .subscribe();
-            active.subscription.set(subscription);
-            if (active.cancelRequested.get() && !subscription.isDisposed()) {
-                subscription.dispose();
-                interruptAsync(harnessAgent, CANCELLED_MESSAGE);
-            }
-            boolean finished = active.latch.await(properties.getRunTimeout().toMillis(), TimeUnit.MILLISECONDS);
-            if (!finished) {
-                active.timedOut = true;
-                Disposable current = active.subscription.get();
-                if (current != null && !current.isDisposed()) {
-                    current.dispose();
+            long deadlineNanos = System.nanoTime() + properties.getRunTimeout().toNanos();
+            UserMessage nextMessage = userMessage;
+            boolean evidenceChecked = false;
+            int gateRepairRoundsUsed = 0;
+            String lastFailedGateKey = null;
+            VerifyResult gate = null;
+            while (true) {
+                boolean finished = streamAgentRound(harnessAgent, nextMessage, context, eventRun, active, deadlineNanos);
+                if (active.cancelRequested.get()) {
+                    finalizeTerminal(run, active, room, baseVersion, AppRunStatus.CANCELLED, "CANCELLED",
+                            CANCELLED_MESSAGE, null);
+                    return;
                 }
-                interruptAsync(harnessAgent, "运行超时");
-                active.latch.await(3, TimeUnit.SECONDS);
-            }
+                if (!finished || active.timedOut) {
+                    String message = "运行超时（超过 " + properties.getRunTimeout().toMinutes() + " 分钟）";
+                    finalizeTerminal(run, active, room, baseVersion, AppRunStatus.TIMED_OUT, "TIMED_OUT",
+                            message, null);
+                    return;
+                }
+                if (active.failCode != null) {
+                    finalizeTerminal(run, active, room, baseVersion, AppRunStatus.FAILED,
+                            active.failCode, active.failMessage, null);
+                    return;
+                }
+                Throwable streamError = active.error.get();
+                if (streamError != null) {
+                    String message = "模型调用失败或已中断：" + readableMessage(streamError, "未知错误");
+                    finalizeTerminal(run, active, room, baseVersion, AppRunStatus.FAILED, "AGENT_ERROR",
+                            message, null);
+                    return;
+                }
 
-            // Decide the outcome.
-            if (active.cancelRequested.get()) {
-                finalizeTerminal(run, active, room, baseVersion, AppRunStatus.CANCELLED, "CANCELLED",
-                        CANCELLED_MESSAGE, null);
-                return;
-            }
-            if (!finished || active.timedOut) {
-                String message = "运行超时（超过 " + properties.getRunTimeout().toMinutes() + " 分钟）";
-                finalizeTerminal(run, active, room, baseVersion, AppRunStatus.TIMED_OUT, "TIMED_OUT",
-                        message, null);
-                return;
-            }
-            if (active.failCode != null) {
-                finalizeTerminal(run, active, room, baseVersion, AppRunStatus.FAILED,
-                        active.failCode, active.failMessage, null);
-                return;
-            }
-            Throwable streamError = active.error.get();
-            if (streamError != null) {
-                String message = "模型调用失败或已中断：" + readableMessage(streamError, "未知错误");
-                finalizeTerminal(run, active, room, baseVersion, AppRunStatus.FAILED, "AGENT_ERROR",
-                        message, null);
-                return;
-            }
+                if (!evidenceChecked) {
+                    evidenceChecked = true;
+                    String gap = evidenceGap(ledger, safeFingerprint(room), builderVision, active);
+                    if (gap != null && !ledger.evidenceNudged()) {
+                        ledger.markEvidenceNudged();
+                        ledger.incrementAutoContinueRounds();
+                        log.info("App run auto-continue for missing verification evidence. appId={}, runId={}",
+                                appId, runId);
+                        nextMessage = new UserMessage(gap);
+                        continue;
+                    }
+                }
 
-            // VERIFYING: platform final gate (independent from the agent's self-verification).
-            transition(run, AppRunStatus.VERIFYING, "VERIFYING", "正在执行平台最终验证", false);
-            VerifyResult gate = verificationService.gate(room);
-            run.setVerification(toJson(gate));
-            run.setUpdatedTime(new Date());
-            runMapper.updateById(run);
-            emitVerifyResult(run, "gate", null, gate);
-            if (active.cancelRequested.get()) {
-                finalizeTerminal(run, active, room, baseVersion, AppRunStatus.CANCELLED, "CANCELLED",
-                        CANCELLED_MESSAGE, gate);
-                return;
-            }
-            if (!gate.ok()) {
-                finalizeTerminal(run, active, room, baseVersion, AppRunStatus.FAILED,
-                        AppErrorCode.APP_VERIFICATION_FAILED.code(),
-                        "平台验证未通过：" + gate.getSummary(), gate);
-                return;
+                // VERIFYING: platform final gate (independent from the agent's self-verification).
+                transition(run, AppRunStatus.VERIFYING, "VERIFYING", "正在执行平台最终验证", false);
+                gate = verificationService.gate(room, ledger);
+                run.setVerification(toJson(gate));
+                run.setUpdatedTime(new Date());
+                runMapper.updateById(run);
+                emitVerifyResult(run, "gate", null, gate);
+                if (active.cancelRequested.get()) {
+                    finalizeTerminal(run, active, room, baseVersion, AppRunStatus.CANCELLED, "CANCELLED",
+                            CANCELLED_MESSAGE, gate);
+                    return;
+                }
+                if (gate.ok()) {
+                    break;
+                }
+                String failureKey = safeFingerprint(room) + "|" + gateFailureKey(gate);
+                if (lastFailedGateKey != null && lastFailedGateKey.equals(failureKey)) {
+                    log.info("App run gate repair made no progress; stopping. appId={}, runId={}", appId, runId);
+                    finalizeTerminal(run, active, room, baseVersion, AppRunStatus.FAILED,
+                            AppErrorCode.APP_VERIFICATION_FAILED.code(),
+                            "平台验证未通过：" + gate.getSummary(), gate);
+                    return;
+                }
+                lastFailedGateKey = failureKey;
+                if (gateRepairRoundsUsed >= Math.max(0, properties.getGateRepairRounds())) {
+                    finalizeTerminal(run, active, room, baseVersion, AppRunStatus.FAILED,
+                            AppErrorCode.APP_VERIFICATION_FAILED.code(),
+                            "平台验证未通过：" + gate.getSummary(), gate);
+                    return;
+                }
+                gateRepairRoundsUsed++;
+                ledger.incrementGateRepairRounds();
+                log.info("App run gate failed, auto-repairing. appId={}, runId={}, round={}",
+                        appId, runId, gateRepairRoundsUsed);
+                transition(run, AppRunStatus.RUNNING, "BUILDING", "平台验证未通过，正在自动修复", false);
+                nextMessage = new UserMessage(gateRepairPrompt(gate));
             }
 
             // SAVING: snapshot + immutable version + active pointer + run/message update.
@@ -775,6 +824,8 @@ public class AppRunCoordinator {
             run.setVerification(toJson(gate));
             runMapper.updateById(run);
             persistAssistantMessage(run, active);
+            flushPendingText(run, active);
+            emitRunMetrics(run, active);
             try {
                 previewService.ensurePreview(appId, userId, runId);
             } catch (RuntimeException ex) {
@@ -785,6 +836,7 @@ public class AppRunCoordinator {
                     AppRunStatus.SUCCEEDED, "DONE", "应用已保存为版本 v" + version.getVersionNo());
             emitRunFinished(appId, runId, active.agentId, active.agentName,
                     AppRunStatus.SUCCEEDED, version.getId(), version.getVersionNo(), null, null);
+            eventService.forgetRun(runId);
             log.info("App run succeeded. appId={}, runId={}, versionNo={}, versionId={}, userId={}",
                     appId, runId, version.getVersionNo(), version.getId(), userId);
         } catch (Throwable ex) {
@@ -800,6 +852,9 @@ public class AppRunCoordinator {
             }
         } finally {
             closeAgent(active);
+            if (active.prewarmFuture != null) {
+                active.prewarmFuture.cancel(true);
+            }
             executions.remove(runId, active);
             lockRegistry.unlock(appId);
         }
@@ -822,13 +877,12 @@ public class AppRunCoordinator {
                     synchronized (active.text) {
                         active.text.append(delta);
                     }
-                    Map<String, Object> payload = new LinkedHashMap<>();
-                    payload.put("text", delta);
-                    eventService.append(appId, runId, AppEventType.TEXT_DELTA,
-                            active.agentId, active.agentName, payload);
+                    bufferTextDelta(run, active, delta);
                 }
                 return;
             }
+            // Preserve ordering: text produced before a tool event is flushed before the tool event.
+            flushPendingText(run, active);
             if (event instanceof ToolCallStartEvent toolEvent) {
                 int count = active.toolCalls.incrementAndGet();
                 if (count > Math.max(1, properties.getMaxToolCalls())) {
@@ -899,6 +953,240 @@ public class AppRunCoordinator {
     }
 
     // ------------------------------------------------------------------
+    // Streaming rounds / buffered events / evidence helpers
+    // ------------------------------------------------------------------
+
+    /**
+     * Streams one agent round and waits for its completion, honouring the overall run deadline.
+     * A new latch/subscription is created per round so gate repair and evidence nudges can
+     * continue the same AgentScope session within the original run timeout.
+     */
+    private boolean streamAgentRound(HarnessAgent harnessAgent, UserMessage message, RuntimeContext context,
+                                     AppRunDO run, ActiveExecution active, long deadlineNanos) {
+        CountDownLatch latch = new CountDownLatch(1);
+        active.latch = latch;
+        active.error.set(null);
+        active.subscription.set(null);
+        try {
+            Disposable subscription = harnessAgent.streamEvents(message, context)
+                    .doOnNext(event -> handleAgentEvent(run, active, event))
+                    .doOnError(ex -> {
+                        active.error.compareAndSet(null, ex);
+                        log.warn("App agent stream failed. appId={}, runId={}", run.getRoomId(), run.getId(), ex);
+                    })
+                    .doFinally(signal -> {
+                        flushPendingText(run, active);
+                        latch.countDown();
+                    })
+                    .subscribe();
+            active.subscription.set(subscription);
+            if (active.cancelRequested.get() && !subscription.isDisposed()) {
+                subscription.dispose();
+                interruptAsync(harnessAgent, CANCELLED_MESSAGE);
+            }
+            long remainingNanos = deadlineNanos - System.nanoTime();
+            boolean finished = remainingNanos > 0 && latch.await(remainingNanos, TimeUnit.NANOSECONDS);
+            if (!finished) {
+                active.timedOut = true;
+                Disposable current = active.subscription.get();
+                if (current != null && !current.isDisposed()) {
+                    current.dispose();
+                }
+                interruptAsync(harnessAgent, "运行超时");
+                latch.await(3, TimeUnit.SECONDS);
+            }
+            return finished;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            active.timedOut = true;
+            return false;
+        } catch (RuntimeException ex) {
+            active.error.compareAndSet(null, ex);
+            return true;
+        }
+    }
+
+    private void bufferTextDelta(AppRunDO run, ActiveExecution active, String delta) {
+        boolean flush;
+        boolean scheduleTimer = false;
+        int maxPendingChars = 1500;
+        int flushMs = Math.max(10, properties.getEventDeltaFlushMs());
+        synchronized (active.textDeltaLock) {
+            active.pendingText.append(delta);
+            if (active.ledger != null) {
+                active.ledger.recordTextDeltaMerged();
+            }
+            long now = System.currentTimeMillis();
+            flush = active.pendingText.length() >= maxPendingChars
+                    || now - active.lastTextFlushAt >= flushMs;
+            if (!flush && active.textFlushScheduled.compareAndSet(false, true)) {
+                scheduleTimer = true;
+            }
+        }
+        if (flush) {
+            flushPendingText(run, active);
+        } else if (scheduleTimer) {
+            // Flush even when the model pauses without emitting another event, so streamed text
+            // reaches the UI within one flush window.
+            CompletableFuture.delayedExecutor(flushMs, TimeUnit.MILLISECONDS).execute(() -> {
+                active.textFlushScheduled.set(false);
+                flushPendingText(run, active);
+            });
+        }
+    }
+
+    private void flushPendingText(AppRunDO run, ActiveExecution active) {
+        String text;
+        synchronized (active.textDeltaLock) {
+            if (active.pendingText.length() == 0) {
+                return;
+            }
+            text = active.pendingText.toString();
+            active.pendingText.setLength(0);
+            active.lastTextFlushAt = System.currentTimeMillis();
+        }
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("text", text);
+            eventService.append(run.getRoomId(), run.getId(), AppEventType.TEXT_DELTA,
+                    active.agentId, active.agentName, payload);
+            if (active.ledger != null) {
+                active.ledger.recordTextDeltaFlush();
+            }
+        } catch (RuntimeException ex) {
+            log.warn("Failed to flush buffered text delta. runId={}", run.getId(), ex);
+        }
+    }
+
+    private void startPreviewPrewarm(String appId, String userId, String runId, ActiveExecution active) {
+        if (!properties.isPreviewPrewarmEnabled()) {
+            previewService.ensurePreview(appId, userId, runId);
+            return;
+        }
+        try {
+            active.prewarmFuture = CompletableFuture.runAsync(() -> {
+                try {
+                    previewService.ensurePreview(appId, userId, runId);
+                } catch (RuntimeException ex) {
+                    log.warn("Preview prewarm failed; tools/gate will retry synchronously. appId={}, runId={}",
+                            appId, runId, ex);
+                }
+            }, prewarmExecutor);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to schedule preview prewarm; preview will start lazily. appId={}", appId, ex);
+        }
+    }
+
+    private String safeFingerprint(ChatRoomDO room) {
+        try {
+            return verificationService.sourceFingerprint(room);
+        } catch (RuntimeException ex) {
+            log.warn("Failed to compute source fingerprint. appId={}", room == null ? null : room.getId(), ex);
+            return null;
+        }
+    }
+
+    /**
+     * Returns a continuation prompt when the agent ended with edits but without fresh
+     * verification evidence. Returns null when evidence is sufficient or the source did not
+     * change during this run.
+     */
+    private String evidenceGap(AppVerificationLedger ledger, String fingerprint, boolean vision,
+                               ActiveExecution active) {
+        if (ledger == null || fingerprint == null || fingerprint.isBlank()) {
+            return null;
+        }
+        if (fingerprint.equals(active.baseFingerprint)) {
+            return null;
+        }
+        if (!ledger.hasSuccessfulFullBuild(fingerprint)) {
+            return "你本轮修改了源码，但尚未对当前源码完成成功的完整构建验证。请调用 app_check（推荐，一次完成完整构建+页面检查+截图）"
+                    + "或 app_verify 后再调用 app_console；验证通过后再给出最终总结。";
+        }
+        ConsoleResult console = ledger.anyConsoleForFingerprint(fingerprint);
+        if (console == null || !console.available()) {
+            return "你本轮修改了源码，完整构建已成功，但还没有当前源码的页面控制台检查结果。请调用 app_console 或 app_check "
+                    + "验证页面；通过后再给出最终总结。";
+        }
+        if (vision && !ledger.hasScreenshotForFingerprint(fingerprint)
+                && !ledger.hasInteractionForFingerprint(fingerprint)) {
+            return "你本轮修改了源码并完成了构建与控制台检查，但还没有对当前源码截图做视觉核对。请调用 app_screenshot"
+                    + "（或 app_check / app_interact）后根据截图确认布局，再给出最终总结。";
+        }
+        return null;
+    }
+
+    private String gateFailureKey(VerifyResult gate) {
+        if (gate == null) {
+            return "";
+        }
+        StringBuilder key = new StringBuilder();
+        key.append(gate.getSummary() == null ? "" : gate.getSummary());
+        key.append('|').append(gate.getPageErrors());
+        key.append('|').append(gate.getBlockingFailedRequests());
+        key.append('|').append(gate.getBuildOutput() == null ? ""
+                : AppSanitizer.sanitizeAndTruncate(gate.getBuildOutput(), 600));
+        if (gate.getPageErrorMessages() != null) {
+            key.append('|').append(String.join(";", gate.getPageErrorMessages()));
+        }
+        if (gate.getFailedRequestDetails() != null) {
+            key.append('|').append(String.join(";", gate.getFailedRequestDetails()));
+        }
+        return key.toString();
+    }
+
+    private String gateRepairPrompt(VerifyResult gate) {
+        StringBuilder prompt = new StringBuilder();
+        prompt.append("平台最终门禁未通过，请在当前应用上修复以下问题，然后重新调用 app_check（或 app_verify + app_console）验证；")
+                .append("修复并验证通过后再给出简洁的最终总结。\n");
+        prompt.append("门禁摘要：").append(gate.getSummary()).append('\n');
+        if (StringUtils.hasText(gate.getBuildOutput())) {
+            prompt.append("构建输出（节选）：\n")
+                    .append(AppSanitizer.sanitizeAndTruncate(gate.getBuildOutput(), 1800)).append('\n');
+        }
+        appendDiagnosticLines(prompt, "页面错误", gate.getPageErrorMessages());
+        appendDiagnosticLines(prompt, "控制台错误", gate.getConsoleErrorMessages());
+        appendDiagnosticLines(prompt, "失败请求", gate.getFailedRequestDetails());
+        return AppSanitizer.sanitizeAndTruncate(prompt.toString(), 4000);
+    }
+
+    private void appendDiagnosticLines(StringBuilder target, String label, List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return;
+        }
+        target.append(label).append("：\n");
+        values.stream().limit(5).forEach(value ->
+                target.append("- ").append(AppSanitizer.sanitizeAndTruncate(value, 400)).append('\n'));
+    }
+
+    /**
+     * Emits one structured metrics log line per run (tool distribution/durations, verification
+     * cache reuse, gate repair/auto-continue counts, buffered event stats).
+     */
+    private void emitRunMetrics(AppRunDO run, ActiveExecution active) {
+        if (!active.metricsEmitted.compareAndSet(false, true)) {
+            return;
+        }
+        Map<String, Object> metrics;
+        if (active.ledger != null) {
+            metrics = active.ledger.snapshotMetrics();
+        } else {
+            metrics = new LinkedHashMap<>();
+        }
+        metrics.put("runId", run.getId());
+        metrics.put("appId", run.getRoomId());
+        metrics.put("status", run.getStatus());
+        metrics.put("toolEvents", active.toolCalls.get());
+        try {
+            log.info("App run metrics runId={} appId={} metrics={}",
+                    run.getId(), run.getRoomId(), objectMapper.writeValueAsString(metrics));
+        } catch (RuntimeException | com.fasterxml.jackson.core.JsonProcessingException ex) {
+            log.info("App run metrics runId={} appId={} metrics={}",
+                    run.getId(), run.getRoomId(), metrics);
+        }
+    }
+
+    // ------------------------------------------------------------------
     // Terminal handling
     // ------------------------------------------------------------------
 
@@ -938,6 +1226,7 @@ public class AppRunCoordinator {
         if (current != null && current.isTerminal()) {
             return;
         }
+        flushPendingText(run, active);
         String agentId = active.agentId != null ? active.agentId : run.getAgentId();
         String agentName = active.agentName != null ? active.agentName : AppConstants.BUILDER_AGENT_NAME;
         Disposable subscription = active.subscription.get();
@@ -953,6 +1242,15 @@ public class AppRunCoordinator {
             persistAssistantMessage(run, active);
         } catch (RuntimeException ex) {
             log.warn("Failed to persist assistant message on terminal run. runId={}", runId, ex);
+        }
+        emitRunMetrics(run, active);
+        // Preserve the failed work as an invisible draft before the invariant-mandated rollback.
+        if (target != AppRunStatus.SUCCEEDED && properties.isDraftSnapshotEnabled() && room != null) {
+            try {
+                versionService.saveDraftSnapshot(room, runId);
+            } catch (RuntimeException ex) {
+                log.warn("Failed to save failed-work draft snapshot. appId={}, runId={}", appId, runId, ex);
+            }
         }
         // Restore baseline files and preview so the app stays on the previously active version.
         if (room != null && baseVersion != null) {
@@ -991,6 +1289,7 @@ public class AppRunCoordinator {
         emitError(appId, runId, agentId, agentName, safeCode, safeMessage);
         emitRunStatus(appId, runId, agentId, agentName, target, "DONE", safeMessage);
         emitRunFinished(appId, runId, agentId, agentName, target, null, null, safeCode, safeMessage);
+        eventService.forgetRun(runId);
         log.info("App run terminal. appId={}, runId={}, status={}, errorCode={}, userId={}",
                 appId, runId, target, safeCode, run.getUserId());
     }
@@ -1148,6 +1447,11 @@ public class AppRunCoordinator {
         }
         AppCapabilitySnapshot capabilities = capabilityService.parseSnapshot(run.getCapabilities());
         List<AppAttachmentVO> attachments = attachmentService.parseSnapshots(run.getAttachments());
+        AppRunStatus runStatus = AppRunStatus.parse(run.getStatus());
+        Boolean draftAvailable = false;
+        if (runStatus != null && runStatus.isTerminal() && runStatus != AppRunStatus.SUCCEEDED) {
+            draftAvailable = versionService.draftExists(run.getUserId(), run.getRoomId(), run.getId());
+        }
         return AppRunVO.builder()
                 .id(run.getId())
                 .runId(run.getId())
@@ -1162,6 +1466,8 @@ public class AppRunCoordinator {
                 .errorCode(run.getErrorCode())
                 .errorMessage(run.getErrorMessage())
                 .modelName(run.getModelName())
+                .draftRunId(run.getDraftRunId())
+                .draftAvailable(draftAvailable)
                 .attachments(attachments.isEmpty() ? null : attachments)
                 .capabilities(capabilities)
                 .verification(verification)
@@ -1338,7 +1644,11 @@ public class AppRunCoordinator {
         private final List<GraphNodeResponse> toolEvents =
                 Collections.synchronizedList(new ArrayList<>());
         private final Map<String, String> toolResultBuffers = new ConcurrentHashMap<>();
-        private final CountDownLatch latch = new CountDownLatch(1);
+        private final Object textDeltaLock = new Object();
+        private final StringBuilder pendingText = new StringBuilder();
+        private long lastTextFlushAt = System.currentTimeMillis();
+        private final AtomicBoolean metricsEmitted = new AtomicBoolean(false);
+        private final AtomicBoolean textFlushScheduled = new AtomicBoolean(false);
         private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
         private final AtomicBoolean messagePersisted = new AtomicBoolean(false);
         private final AtomicInteger toolCalls = new AtomicInteger();
@@ -1350,6 +1660,10 @@ public class AppRunCoordinator {
         private volatile boolean timedOut;
         private volatile String agentId;
         private volatile String agentName = AppConstants.BUILDER_AGENT_NAME;
+        private volatile CountDownLatch latch = new CountDownLatch(1);
+        private volatile AppVerificationLedger ledger;
+        private volatile String baseFingerprint;
+        private volatile CompletableFuture<Void> prewarmFuture;
 
         private ActiveExecution(String runId, String appId, String userId) {
             this.runId = runId;

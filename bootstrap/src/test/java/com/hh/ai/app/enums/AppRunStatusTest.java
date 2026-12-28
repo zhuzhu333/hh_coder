@@ -142,7 +142,8 @@ class AppRunStatusTest {
         assertThat(AppRunStatus.RUNNING.allowedNext()).containsExactlyInAnyOrder(
                 AppRunStatus.VERIFYING, AppRunStatus.FAILED, AppRunStatus.TIMED_OUT, AppRunStatus.CANCELLED);
         assertThat(AppRunStatus.VERIFYING.allowedNext()).containsExactlyInAnyOrder(
-                AppRunStatus.SAVING, AppRunStatus.FAILED, AppRunStatus.TIMED_OUT, AppRunStatus.CANCELLED);
+                AppRunStatus.RUNNING, AppRunStatus.SAVING, AppRunStatus.FAILED, AppRunStatus.TIMED_OUT,
+                AppRunStatus.CANCELLED);
         assertThat(AppRunStatus.SAVING.allowedNext()).containsExactlyInAnyOrder(
                 AppRunStatus.SUCCEEDED, AppRunStatus.FAILED, AppRunStatus.TIMED_OUT, AppRunStatus.CANCELLED);
     }

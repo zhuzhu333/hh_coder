@@ -37,4 +37,7 @@ public class SubmitRunRequest {
 
     /** Uploaded image attachment ids for this run, in request order (optional). */
     private List<String> attachmentIds;
+
+    /** Optional failed-run id whose draft snapshot should be restored as the starting files. */
+    private String draftRunId;
 }

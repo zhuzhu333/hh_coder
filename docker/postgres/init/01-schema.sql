@@ -211,6 +211,7 @@ CREATE TABLE IF NOT EXISTS t_app_run
     token_usage       jsonb        DEFAULT NULL,
     capabilities      jsonb        DEFAULT NULL,
     attachments       jsonb        DEFAULT NULL,
+    draft_run_id      varchar(64)  DEFAULT NULL,
     create_time       timestamp    NOT NULL DEFAULT CURRENT_TIMESTAMP,
     start_time        timestamp    DEFAULT NULL,
     end_time          timestamp    DEFAULT NULL,

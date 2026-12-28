@@ -30,6 +30,8 @@ import com.hh.ai.app.enums.AppEventType;
 import com.hh.ai.app.enums.AppRunStatus;
 import com.hh.ai.app.model.BuildResult;
 import com.hh.ai.app.model.ConsoleResult;
+import com.hh.ai.app.model.InteractionResult;
+import com.hh.ai.app.model.PreviewCheckResult;
 import com.hh.ai.app.model.ScreenshotCapture;
 import com.hh.ai.app.runtime.AppRuntimeClient;
 import com.hh.ai.app.runtime.ContainerSpec;
@@ -61,6 +63,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -373,6 +376,30 @@ public class AppPreviewService {
     // ------------------------------------------------------------------
 
     public BuildResult build(String appId, String userId) {
+        return build(appId, userId, true);
+    }
+
+    /**
+     * Runs the production build. When {@code typeCheck} is false the TypeScript step is skipped
+     * and only the Vite bundling step runs (fast inner-loop check; not sufficient for the final
+     * gate, which always runs the full build).
+     */
+    public BuildResult build(String appId, String userId, boolean typeCheck) {
+        return runBuildCommand(appId, userId,
+                typeCheck ? "npm run build" : "./node_modules/.bin/vite build",
+                typeCheck ? "构建" : "快速构建");
+    }
+
+    /**
+     * Runs only the incremental TypeScript check ({@code tsc -b}) without bundling. Produces a
+     * {@link BuildResult} so callers can use the same structured output/sanitization.
+     */
+    public BuildResult typecheck(String appId, String userId) {
+        return runBuildCommand(appId, userId,
+                "./node_modules/.bin/tsc -b --pretty false", "类型检查");
+    }
+
+    private BuildResult runBuildCommand(String appId, String userId, String command, String label) {
         long start = System.currentTimeMillis();
         try {
             ensurePreview(appId, userId, null);
@@ -383,19 +410,23 @@ public class AppPreviewService {
             return new BuildResult(false, -1, AppSanitizer.sanitizeAndTruncate(message, BUILD_OUTPUT_LIMIT),
                     false, System.currentTimeMillis() - start);
         }
-        String command = "cd /app && " + inContainerTimeout("npm run build", properties.getBuildTimeout());
-        ExecResult result = execToolCommand(appId, userId, command, properties.getBuildTimeout());
+        String fullCommand = "cd /app && " + inContainerTimeout(command, properties.getBuildTimeout());
+        ExecResult result = execToolCommand(appId, userId, fullCommand, properties.getBuildTimeout());
         String output = AppSanitizer.sanitizeAndTruncate(result.output(), BUILD_OUTPUT_LIMIT);
         boolean timedOut = isTimeoutResult(result);
         boolean ok = result.ok() && !timedOut;
         if (timedOut) {
-            output = "构建超时（超过 " + properties.getBuildTimeout().toSeconds() + " 秒）\n" + output;
+            output = label + "超时（超过 " + properties.getBuildTimeout().toSeconds() + " 秒）\n" + output;
         }
         return new BuildResult(ok, result.exitCode(), output, timedOut,
                 System.currentTimeMillis() - start);
     }
 
     public ConsoleResult consoleCheck(String appId, String userId) {
+        return consoleCheck(appId, userId, properties.getConsoleWaitDefaultMs());
+    }
+
+    public ConsoleResult consoleCheck(String appId, String userId, int waitMs) {
         long start = System.currentTimeMillis();
         try {
             ensurePreview(appId, userId, null);
@@ -411,7 +442,7 @@ public class AppPreviewService {
                 : Duration.ofSeconds(60);
         String command = "HH_HARD_TIMEOUT_MS=" + scriptHardTimeoutMillis(timeout) + " "
                 + inContainerTimeout("node /opt/app-runtime/console-check.mjs http://127.0.0.1:"
-                        + CONTAINER_PORT + "/ --json", timeout);
+                        + CONTAINER_PORT + "/ --wait-ms=" + clampWaitMs(waitMs) + " --json", timeout);
         ExecResult result = execToolCommand(appId, userId, command, timeout);
         String output = result.output() == null ? "" : result.output();
         JsonNode node = extractJson(output);
@@ -463,18 +494,38 @@ public class AppPreviewService {
      * @return relative artifact path plus raw PNG bytes
      */
     public ScreenshotCapture captureScreenshot(String appId, String userId, String device) {
+        return captureScreenshot(appId, userId, device, false, 0, null);
+    }
+
+    /**
+     * Captures a screenshot with optional full-page, scroll offset and element selector support.
+     * The selector is shell-quoted before it is placed on the container command line.
+     */
+    public ScreenshotCapture captureScreenshot(String appId, String userId, String device,
+                                               boolean fullPage, int scrollY, String selector) {
         ensurePreview(appId, userId, null);
-        String normalizedDevice = "mobile".equalsIgnoreCase(device) ? "mobile" : "desktop";
-        int width = "mobile".equals(normalizedDevice) ? 390 : 1280;
-        int height = "mobile".equals(normalizedDevice) ? 844 : 800;
+        String normalizedDevice = normalizeDevice(device);
+        int width = viewportWidth(normalizedDevice);
+        int height = viewportHeight(normalizedDevice);
         String token = UUID.randomUUID().toString().replace("-", "");
         String containerTmpDir = CONTAINER_APP_ROOT + "/.hh-screenshots";
         String containerTmp = containerTmpDir + "/" + token + ".png";
         Duration timeout = properties.getToolTimeout();
+        StringBuilder extraArgs = new StringBuilder();
+        if (fullPage) {
+            extraArgs.append(" --full-page");
+        }
+        if (scrollY > 0) {
+            extraArgs.append(" --scroll-y=").append(Math.min(scrollY, 20000));
+        }
+        if (StringUtils.hasText(selector)) {
+            extraArgs.append(" --selector=").append(shellQuote(selector.trim()));
+        }
         String command = "mkdir -p " + containerTmpDir + " && HH_HARD_TIMEOUT_MS="
                 + scriptHardTimeoutMillis(timeout) + " "
                 + inContainerTimeout("node /opt/app-runtime/screenshot.mjs http://127.0.0.1:"
-                        + CONTAINER_PORT + "/ " + containerTmp + " --width=" + width + " --height=" + height,
+                        + CONTAINER_PORT + "/ " + containerTmp + " --width=" + width + " --height=" + height
+                        + extraArgs,
                         timeout);
         ExecResult result = execToolCommand(appId, userId, command, timeout);
         JsonNode node = extractJson(result.output() == null ? "" : result.output());
@@ -529,6 +580,258 @@ public class AppPreviewService {
             throw new ServiceException("读取应用截图失败", ex, AppErrorCode.APP_INTERNAL_ERROR);
         }
         return new ScreenshotCapture(AppConstants.ARTIFACTS_DIR + "/" + fileName, bytes);
+    }
+
+    /**
+     * Combined build/browser check: runs the console/network check and takes screenshots for
+     * one or more devices in a single Chromium session. Diagnostics arrays come from the
+     * desktop (first) device; every device gets its own artifact screenshot.
+     */
+    public PreviewCheckResult combinedCheck(String appId, String userId, List<String> devices,
+                                            boolean fullPage, int waitMs) {
+        long start = System.currentTimeMillis();
+        try {
+            ensurePreview(appId, userId, null);
+        } catch (RuntimeException ex) {
+            String message = unavailableMessage(ex);
+            return new PreviewCheckResult(false,
+                    new ConsoleResult(false, message, null, List.of(), List.of(), List.of(),
+                            System.currentTimeMillis() - start),
+                    List.of());
+        }
+        List<String> normalizedDevices = normalizeDevices(devices);
+        Duration timeout = properties.getToolTimeout();
+        String token = UUID.randomUUID().toString().replace("-", "");
+        String containerTmpDir = CONTAINER_APP_ROOT + "/.hh-screenshots";
+        String containerOutDir = containerTmpDir + "/" + token;
+        String command = "mkdir -p " + containerTmpDir + " && HH_HARD_TIMEOUT_MS="
+                + scriptHardTimeoutMillis(timeout) + " "
+                + inContainerTimeout("node /opt/app-runtime/check.mjs http://127.0.0.1:"
+                        + CONTAINER_PORT + "/ --out-dir " + containerOutDir
+                        + " --devices=" + String.join(",", normalizedDevices)
+                        + " --wait-ms=" + clampWaitMs(waitMs)
+                        + (fullPage ? " --full-page" : "") + " --json", timeout);
+        Path appRoot = appRoot(userId, appId).toAbsolutePath().normalize();
+        Path stagedDir = appRoot.resolve(".hh-screenshots").resolve(token).normalize();
+        ExecResult result = execToolCommand(appId, userId, command, timeout);
+        try {
+            JsonNode node = extractJson(result.output() == null ? "" : result.output());
+            if (result.timedOut() || node == null) {
+                String message = isTimeoutResult(result)
+                        ? "页面检查超时"
+                        : "页面检查未返回有效结果：" + AppSanitizer.oneLine(
+                                result.output() == null ? "" : result.output(), 240);
+                return new PreviewCheckResult(false,
+                        new ConsoleResult(false, AppSanitizer.sanitizeAndTruncate(message, 300), null,
+                                List.of(), List.of(), List.of(), System.currentTimeMillis() - start),
+                        List.of());
+            }
+            String error = node.path("error").isTextual() ? node.path("error").asText() : null;
+            boolean available = error == null
+                    && (node.path("ok").asBoolean(false) || node.has("pageErrors") || node.has("consoleErrors"));
+            ConsoleResult console = new ConsoleResult(
+                    available,
+                    error == null ? null : AppSanitizer.oneLine(error, 300),
+                    node.path("title").isTextual() ? AppSanitizer.oneLine(node.path("title").asText(), 120) : null,
+                    stringList(node.path("pageErrors"), 300),
+                    stringList(node.path("consoleErrors"), 300),
+                    stringList(node.path("failedRequests"), 300),
+                    System.currentTimeMillis() - start);
+            List<ScreenshotCapture> screenshots = new ArrayList<>();
+            if (node.path("screenshots").isArray()) {
+                Path hostDir = artifactsDir(userId, appId);
+                try {
+                    Files.createDirectories(hostDir);
+                    long stamp = System.currentTimeMillis();
+                    int index = 0;
+                    for (JsonNode shot : node.path("screenshots")) {
+                        if (!shot.path("ok").asBoolean(false)) {
+                            continue;
+                        }
+                        String device = normalizeDevice(shot.path("device").asText("desktop"));
+                        Path stagedFile = stagedDir.resolve(device + ".png").normalize();
+                        String fileName = "check-" + device + "-" + stamp + "-" + (index++) + ".png";
+                        Path hostFile = hostDir.resolve(fileName);
+                        if (copyStagedOrContainer(stagedFile, containerOutDir + "/" + device + ".png",
+                                appId, hostFile)) {
+                            screenshots.add(new ScreenshotCapture(
+                                    AppConstants.ARTIFACTS_DIR + "/" + fileName, Files.readAllBytes(hostFile)));
+                        }
+                    }
+                } catch (IOException ex) {
+                    log.warn("Failed to copy combined check screenshots. appId={}", appId, ex);
+                }
+            }
+            return new PreviewCheckResult(node.path("ok").asBoolean(false), console, screenshots);
+        } finally {
+            cleanupStagedDir(stagedDir, appRoot);
+        }
+    }
+
+    /**
+     * Executes a bounded browser interaction plan (JSON) in the runtime container and copies
+     * any screenshots it produces into the host artifact directory.
+     */
+    public InteractionResult interact(String appId, String userId, String planJson) {
+        long start = System.currentTimeMillis();
+        try {
+            ensurePreview(appId, userId, null);
+        } catch (RuntimeException ex) {
+            String message = unavailableMessage(ex);
+            return new InteractionResult(false, false, message,
+                    new ConsoleResult(false, message, null, List.of(), List.of(), List.of(),
+                            System.currentTimeMillis() - start),
+                    List.of(), List.of(), System.currentTimeMillis() - start);
+        }
+        Duration timeout = properties.getToolTimeout();
+        String token = UUID.randomUUID().toString().replace("-", "");
+        String containerTmpDir = CONTAINER_APP_ROOT + "/.hh-screenshots";
+        String containerPlan = containerTmpDir + "/" + token + ".json";
+        String containerOutDir = containerTmpDir + "/" + token;
+        Path appRoot = appRoot(userId, appId).toAbsolutePath().normalize();
+        Path stagingRoot = appRoot.resolve(".hh-screenshots").normalize();
+        Path stagedPlan = stagingRoot.resolve(token + ".json").normalize();
+        Path stagedDir = stagingRoot.resolve(token).normalize();
+        ExecResult result;
+        try {
+            Files.createDirectories(stagingRoot);
+            Files.writeString(stagedPlan, planJson, StandardCharsets.UTF_8);
+            String command = "mkdir -p " + containerTmpDir + " && HH_HARD_TIMEOUT_MS="
+                    + scriptHardTimeoutMillis(timeout) + " "
+                    + inContainerTimeout("node /opt/app-runtime/interact.mjs http://127.0.0.1:"
+                            + CONTAINER_PORT + "/ " + containerPlan + " " + containerOutDir + " --json", timeout);
+            result = execToolCommand(appId, userId, command, timeout);
+        } catch (IOException ex) {
+            return new InteractionResult(false, false, "写入交互计划失败",
+                    new ConsoleResult(false, "写入交互计划失败", null, List.of(), List.of(), List.of(),
+                            System.currentTimeMillis() - start),
+                    List.of(), List.of(), System.currentTimeMillis() - start);
+        } finally {
+            try {
+                Files.deleteIfExists(stagedPlan);
+            } catch (IOException ignored) {
+                // best effort
+            }
+        }
+        try {
+            JsonNode node = extractJson(result.output() == null ? "" : result.output());
+            if (result.timedOut() || node == null) {
+                String message = isTimeoutResult(result)
+                        ? "交互验证超时"
+                        : "交互验证未返回有效结果：" + AppSanitizer.oneLine(
+                                result.output() == null ? "" : result.output(), 240);
+                return new InteractionResult(false, false, message,
+                        new ConsoleResult(false, AppSanitizer.sanitizeAndTruncate(message, 300), null,
+                                List.of(), List.of(), List.of(), System.currentTimeMillis() - start),
+                        List.of(), List.of(), System.currentTimeMillis() - start);
+            }
+            String error = node.path("error").isTextual() ? node.path("error").asText() : null;
+            boolean available = error == null || node.has("pageErrors") || node.has("consoleErrors")
+                    || node.has("steps");
+            ConsoleResult console = new ConsoleResult(
+                    available,
+                    error == null ? null : AppSanitizer.oneLine(error, 300),
+                    node.path("title").isTextual() ? AppSanitizer.oneLine(node.path("title").asText(), 120) : null,
+                    stringList(node.path("pageErrors"), 300),
+                    stringList(node.path("consoleErrors"), 300),
+                    stringList(node.path("failedRequests"), 300),
+                    System.currentTimeMillis() - start);
+            List<Map<String, Object>> steps = new ArrayList<>();
+            if (node.path("steps").isArray()) {
+                for (JsonNode step : node.path("steps")) {
+                    Map<String, Object> item = new LinkedHashMap<>();
+                    item.put("index", step.path("index").asInt());
+                    item.put("action", step.path("action").asText(""));
+                    item.put("ok", step.path("ok").asBoolean(false));
+                    if (step.hasNonNull("error")) {
+                        item.put("error", AppSanitizer.oneLine(step.path("error").asText(), 500));
+                    }
+                    steps.add(item);
+                }
+            }
+            List<ScreenshotCapture> screenshots = new ArrayList<>();
+            if (Files.isDirectory(stagedDir)) {
+                Path hostDir = artifactsDir(userId, appId);
+                try {
+                    Files.createDirectories(hostDir);
+                    List<Path> files;
+                    try (var stream = Files.list(stagedDir)) {
+                        files = stream.filter(Files::isRegularFile)
+                                .filter(path -> path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".png"))
+                                .sorted()
+                                .limit(12)
+                                .toList();
+                    }
+                    long stamp = System.currentTimeMillis();
+                    int index = 0;
+                    for (Path stagedFile : files) {
+                        String baseName = stagedFile.getFileName().toString().replaceAll("[^A-Za-z0-9._-]", "_");
+                        String fileName = "interact-" + stamp + "-" + (index++) + "-" + baseName;
+                        Path hostFile = hostDir.resolve(fileName);
+                        String containerFile = containerOutDir + "/" + stagedFile.getFileName();
+                        if (copyStagedOrContainer(stagedFile, containerFile, appId, hostFile)) {
+                            screenshots.add(new ScreenshotCapture(
+                                    AppConstants.ARTIFACTS_DIR + "/" + fileName, Files.readAllBytes(hostFile)));
+                        }
+                    }
+                } catch (IOException ex) {
+                    log.warn("Failed to copy interaction screenshots. appId={}", appId, ex);
+                }
+            }
+            return new InteractionResult(node.path("ok").asBoolean(false), available, error, console,
+                    steps, screenshots, System.currentTimeMillis() - start);
+        } finally {
+            cleanupStagedDir(stagedDir, appRoot);
+        }
+    }
+
+    /**
+     * Restarts the preview container and waits for it to become healthy again. Used by the
+     * agent-facing {@code app_preview(refresh=true)} tool.
+     */
+    public AppPreviewVO refreshPreview(String appId, String userId, String runId) {
+        synchronized (previewLocks.computeIfAbsent(appId, ignored -> new Object())) {
+            AppPreviewDO preview = getOrCreatePreview(appId, userId);
+            Path appRoot = appRoot(userId, appId);
+            if (!Files.isDirectory(appRoot)) {
+                markPreviewError(preview, "应用源码目录不存在，请重新打开应用或切换版本恢复", runId);
+                throw new ServiceException("应用源码目录不存在", AppErrorCode.APP_RUNTIME_UNAVAILABLE);
+            }
+            if (!runtime.dockerAvailable()) {
+                String message = "应用运行时不可用：未检测到 Docker，请确认 Docker Desktop 已启动";
+                markPreviewError(preview, message, runId);
+                throw new ServiceException(message, AppErrorCode.APP_RUNTIME_UNAVAILABLE);
+            }
+            String name = containerName(appId);
+            String depHash = dependencyHash(appRoot);
+            boolean depChanged = !depHash.equals(preview.getDependencyHash());
+            try {
+                if (runtime.containerExists(name)) {
+                    updateStatus(preview, AppConstants.PREVIEW_STATUS_STARTING, null, runId);
+                    if (runtime.isRunning(name)) {
+                        runtime.restartContainer(name);
+                    } else {
+                        runtime.startContainer(name);
+                    }
+                    long timeoutMillis = depChanged
+                            ? properties.getNpmInstallTimeout().toMillis()
+                            : properties.getContainerStartTimeout().toMillis();
+                    awaitHealthy(preview, timeoutMillis, "应用预览刷新超时");
+                    preview.setDependencyHash(depHash);
+                    preview.setUpdateTime(new Date());
+                    previewMapper.updateById(preview);
+                }
+            } catch (ServiceException ex) {
+                markPreviewError(preview, ex.getErrorMessage(), runId);
+                throw ex;
+            } catch (RuntimeException ex) {
+                String message = "应用预览刷新失败：" + AppSanitizer.oneLine(
+                        ex.getMessage() == null ? "未知错误" : ex.getMessage(), 200);
+                markPreviewError(preview, message, runId);
+                throw new ServiceException(message, ex, AppErrorCode.APP_RUNTIME_UNAVAILABLE);
+            }
+            return doEnsurePreview(appId, userId, runId);
+        }
     }
 
     /**
@@ -691,6 +994,7 @@ public class AppPreviewService {
                 .containerPort(CONTAINER_PORT)
                 .appRoot(appRoot.toAbsolutePath().normalize())
                 .nodeModulesVolume(volumeName(appId))
+                .npmCacheVolume(properties.getNpmCacheVolume())
                 .memoryMb(properties.getMemoryMb())
                 .cpuCount(properties.getCpuCount())
                 .pidsLimit(properties.getPidsLimit())
@@ -901,6 +1205,105 @@ public class AppPreviewService {
         }
     }
 
+    private String normalizeDevice(String device) {
+        if ("mobile".equalsIgnoreCase(device)) {
+            return "mobile";
+        }
+        if ("tablet".equalsIgnoreCase(device)) {
+            return "tablet";
+        }
+        return "desktop";
+    }
+
+    private int viewportWidth(String device) {
+        return switch (device) {
+            case "mobile" -> 390;
+            case "tablet" -> 768;
+            default -> 1280;
+        };
+    }
+
+    private int viewportHeight(String device) {
+        return switch (device) {
+            case "mobile" -> 844;
+            case "tablet" -> 1024;
+            default -> 800;
+        };
+    }
+
+    private List<String> normalizeDevices(List<String> devices) {
+        LinkedHashSet<String> normalized = new LinkedHashSet<>();
+        if (devices != null) {
+            for (String device : devices) {
+                if (StringUtils.hasText(device)) {
+                    normalized.add(normalizeDevice(device.trim()));
+                }
+            }
+        }
+        if (normalized.isEmpty()) {
+            normalized.add("desktop");
+        }
+        return new ArrayList<>(normalized);
+    }
+
+    private int clampWaitMs(int waitMs) {
+        int max = Math.max(0, properties.getConsoleWaitMaxMs());
+        return Math.max(0, Math.min(max, waitMs));
+    }
+
+    private static String shellQuote(String value) {
+        return "'" + value.replace("'", "'\"'\"'") + "'";
+    }
+
+    private String unavailableMessage(RuntimeException ex) {
+        if (ex instanceof ServiceException serviceException) {
+            return AppSanitizer.oneLine(serviceException.getErrorMessage(), 300);
+        }
+        return "应用运行时不可用";
+    }
+
+    private boolean copyStagedOrContainer(Path stagedFile, String containerFile, String appId, Path hostFile) {
+        try {
+            Files.createDirectories(hostFile.getParent());
+            if (Files.isRegularFile(stagedFile)) {
+                Files.copy(stagedFile, hostFile, StandardCopyOption.REPLACE_EXISTING);
+                return true;
+            }
+        } catch (IOException ex) {
+            log.warn("Failed to copy staged screenshot. appId={}", appId, ex);
+        }
+        return runtime.copyFromContainer(containerName(appId), containerFile, hostFile);
+    }
+
+    private void cleanupStagedDir(Path stagedDir, Path appRoot) {
+        if (stagedDir == null) {
+            return;
+        }
+        try {
+            if (Files.isDirectory(stagedDir)) {
+                try (var paths = Files.walk(stagedDir)) {
+                    paths.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                        try {
+                            Files.deleteIfExists(path);
+                        } catch (IOException ignored) {
+                            // best effort
+                        }
+                    });
+                }
+            }
+            Path parent = stagedDir.getParent();
+            if (parent != null && parent.startsWith(appRoot) && Files.isDirectory(parent)) {
+                try (var children = Files.list(parent)) {
+                    if (children.findAny().isEmpty()) {
+                        Files.deleteIfExists(parent);
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+            // .hh-screenshots is excluded from snapshots/listings as a safety net
+        }
+    }
+
     private List<String> stringList(JsonNode arrayNode, int maxChars) {
         if (arrayNode == null || !arrayNode.isArray()) {
             return new ArrayList<>();
@@ -1032,6 +1435,7 @@ public class AppPreviewService {
                 .containerPort(CONTAINER_PORT)
                 .appRoot(appRoot.toAbsolutePath().normalize())
                 .nodeModulesVolume(volumeName(appId))
+                .npmCacheVolume(properties.getNpmCacheVolume())
                 .memoryMb(properties.getMemoryMb())
                 .cpuCount(properties.getCpuCount())
                 .pidsLimit(properties.getPidsLimit())

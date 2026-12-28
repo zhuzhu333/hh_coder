@@ -71,6 +71,9 @@ public class AppRunDO {
     /** JSON string containing the run-scoped uploaded image attachment descriptors. */
     private String attachments;
 
+    /** When set, this run starts from the failed-work draft of the referenced earlier run. */
+    private String draftRunId;
+
     /** JSON string containing the final gate verification result. */
     private String verification;
 

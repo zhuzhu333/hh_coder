@@ -2,12 +2,13 @@
 // HH Coder App Runtime - headless page/console/network check for a preview URL.
 //
 // Usage:
-//   node /opt/app-runtime/console-check.mjs <url> [--json] [--width=1280] [--height=800]
+//   node /opt/app-runtime/console-check.mjs <url> [--json] [--width=1280] [--height=800] [--wait-ms=1500]
 //
 // Behaviour:
 //   * Opens <url> in headless Chromium (system Chromium via playwright-core).
-//   * Waits for the `load` event, then lets the page settle for 1.5s so runtime
-//     errors, failed requests and late console errors are observed.
+//   * Waits for the `load` event, then lets the page settle for --wait-ms (default
+//     1500ms, clamped to 0..30000) so runtime errors, failed requests and late
+//     console errors are observed.
 //   * Collects: pageerror (uncaught exceptions), console.error text, failed
 //     requests (HTTP status >= 400 and network-level failures), document title.
 //   * Prints exactly one line of JSON to stdout and ALWAYS exits 0; callers must
@@ -45,7 +46,9 @@ import { chromium } from 'playwright-core'
 
 const MAX_TEXT = 500
 const MAX_URL = 300
-const SETTLE_MS = 1500
+const DEFAULT_WAIT_MS = 1500
+const MIN_WAIT_MS = 0
+const MAX_WAIT_MS = 30000
 const NAV_TIMEOUT_MS = 20000
 const LAUNCH_TIMEOUT_MS = 30000
 const DEFAULT_WIDTH = 1280
@@ -82,8 +85,16 @@ function parseIntArg(raw, fallback, min, max) {
   return n
 }
 
+// Used for --wait-ms: values outside [min, max] are clamped (not ignored), so a
+// caller asking for a longer/shorter settle always gets a bounded value back.
+function clampIntArg(raw, fallback, min, max) {
+  const n = Number.parseInt(String(raw), 10)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, n))
+}
+
 function parseArgs(argv) {
-  const out = { url: '', width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT }
+  const out = { url: '', width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT, waitMs: DEFAULT_WAIT_MS }
   const positional = []
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
@@ -106,6 +117,15 @@ function parseArgs(argv) {
       i += 1
       continue
     }
+    if (arg.startsWith('--wait-ms=')) {
+      out.waitMs = clampIntArg(arg.slice('--wait-ms='.length), DEFAULT_WAIT_MS, MIN_WAIT_MS, MAX_WAIT_MS)
+      continue
+    }
+    if (arg === '--wait-ms' && i + 1 < argv.length) {
+      out.waitMs = clampIntArg(argv[i + 1], DEFAULT_WAIT_MS, MIN_WAIT_MS, MAX_WAIT_MS)
+      i += 1
+      continue
+    }
     if (arg.startsWith('--')) continue // unknown flags are tolerated
     positional.push(arg)
   }
@@ -125,7 +145,7 @@ function printResult(result) {
   process.stdout.write(`${JSON.stringify(output)}\n`)
 }
 
-async function runCheck(url, viewport) {
+async function runCheck(url, viewport, waitMs) {
   const result = {
     ok: false,
     url,
@@ -258,7 +278,7 @@ async function runCheck(url, viewport) {
 
     // Settle: allow effects, lazy requests and console output to surface.
     try {
-      await page.waitForTimeout(SETTLE_MS)
+      await page.waitForTimeout(waitMs)
     } catch {
       /* page closed/crashed */
     }
@@ -304,7 +324,7 @@ setTimeout(() => {
   })
   process.exit(0)
 }, hardTimeoutMs).unref()
-runCheck(args.url, { width: args.width, height: args.height })
+runCheck(args.url, { width: args.width, height: args.height }, args.waitMs)
   .then((result) => {
     printResult(result)
     process.exit(0)

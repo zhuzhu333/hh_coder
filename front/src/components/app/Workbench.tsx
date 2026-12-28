@@ -347,6 +347,7 @@ export function Workbench({ appId }: WorkbenchProps) {
   const [buildCollapsed, setBuildCollapsed] = useState(false);
   const [sidePanelCollapsed, setSidePanelCollapsed] = useState(false);
   const [prompt, setPrompt] = useState('');
+  const [resumeDraftRunId, setResumeDraftRunId] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [switchingVersionId, setSwitchingVersionId] = useState<string | null>(null);
@@ -744,6 +745,7 @@ export function Workbench({ appId }: WorkbenchProps) {
     setBuildCollapsed(false);
     setSidePanelCollapsed(false);
     setPrompt('');
+    setResumeDraftRunId(null);
     setSubmitting(false);
     setCancelling(false);
     setSwitchingVersionId(null);
@@ -1336,6 +1338,7 @@ export function Workbench({ appId }: WorkbenchProps) {
         skillIds: submittedSkills,
         mcpConfigIds: submittedMcps,
         attachmentIds: submittedAttachmentIds,
+        draftRunId: resumeDraftRunId ?? undefined,
       });
       if (!mountedRef.current) {
         return;
@@ -1345,6 +1348,7 @@ export function Workbench({ appId }: WorkbenchProps) {
       const now = new Date().toISOString();
       finishedHandledRef.current.delete(runId);
       setPrompt('');
+      setResumeDraftRunId(null);
       // Sent images are now part of the run/message: clear the pending list
       // without deleting their server records; Skill/MCP mounts stay mounted.
       draftGenerationRef.current += 1;
@@ -2011,6 +2015,9 @@ export function Workbench({ appId }: WorkbenchProps) {
 
   /* ----------------------------- derived UI ------------------------------ */
   const previewUrl = useMemo(() => resolvePreviewUrl(preview), [preview]);
+  const latestRunForDraft = runs[0] ?? detail?.latestRun ?? null;
+  const draftResumeCandidate =
+    latestRunForDraft && latestRunForDraft.draftAvailable === true ? latestRunForDraft : null;
 
   // A new (non-default) conversation with no messages gets its own empty hint
   // explaining that the model starts with a fresh context.
@@ -2412,6 +2419,43 @@ export function Workbench({ appId }: WorkbenchProps) {
               ) : null}
 
               <div className="build-composer">
+                {draftResumeCandidate ? (
+                  <div
+                    className="model-warning model-warning-compact"
+                    data-testid="draft-resume-banner"
+                    role="status"
+                  >
+                    <span>
+                      {resumeDraftRunId === draftResumeCandidate.id
+                        ? '本次构建将基于上次失败前保存的草稿继续，验证通过后才会保存为新版本。'
+                        : '上次构建失败前的工作已保存为草稿，可在此基础上继续。'}
+                    </span>
+                    {resumeDraftRunId === draftResumeCandidate.id ? (
+                      <button
+                        type="button"
+                        className="btn"
+                        data-testid="draft-resume-cancel"
+                        onClick={() => setResumeDraftRunId(null)}
+                      >
+                        取消
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn"
+                        data-testid="draft-resume-button"
+                        onClick={() => {
+                          setResumeDraftRunId(draftResumeCandidate.id);
+                          setPrompt((prev) =>
+                            prev.trim() ? prev : '继续完成上次未完成的工作，修复剩余问题并验证通过。',
+                          );
+                        }}
+                      >
+                        从失败草稿继续
+                      </button>
+                    )}
+                  </div>
+                ) : null}
                 <ComposerMounts
                   skills={mountedSkills}
                   mcpConfigs={mountedMcps}

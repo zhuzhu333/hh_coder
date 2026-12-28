@@ -25,6 +25,8 @@ import com.hh.ai.app.enums.AppErrorCode;
 import com.hh.ai.app.enums.AppEventType;
 import com.hh.ai.app.model.BuildResult;
 import com.hh.ai.app.model.ConsoleResult;
+import com.hh.ai.app.model.InteractionResult;
+import com.hh.ai.app.model.PreviewCheckResult;
 import com.hh.ai.app.model.ScreenshotCapture;
 import com.hh.ai.app.service.AppEventService;
 import com.hh.ai.app.service.AppPreviewService;
@@ -45,6 +47,10 @@ import org.mockito.ArgumentCaptor;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Parameter;
+import java.awt.Color;
+import java.awt.Graphics2D;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -54,9 +60,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import javax.imageio.ImageIO;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -219,7 +228,7 @@ class AppToolsTest {
 
     @Test
     void verifySuccessMasksSecretsAndHonorsTypeCheckParameter() throws Exception {
-        when(verificationService.runBuild(room)).thenReturn(new BuildResult(true, 0,
+        when(verificationService.runFastBuild(room)).thenReturn(new BuildResult(true, 0,
                 "vite build ok\napiKey=sk-live-SECRET-1234567890\nat C:\\orca\\hh_coder\\workspace\\x\n"
                         + "y".repeat(2500),
                 false, 44L));
@@ -238,7 +247,7 @@ class AppToolsTest {
         assertThat(output).doesNotContain("SECRET-1234567890").doesNotContain("hh_coder").doesNotContain("orca");
         assertThat(output.length()).isLessThanOrEqualTo(1405);
         assertThat(tools.verifyFailures()).isZero();
-        verify(verificationService).runBuild(room);
+        verify(verificationService).runFastBuild(room);
         Map<String, Object> payload = capturedVerifyPayload(1, 0);
         assertThat(payload).containsEntry("buildOk", true).containsEntry("previewOk", true);
         assertThat(String.valueOf(payload.get("summary"))).contains("构建成功").contains("第 1 次验证");
@@ -261,7 +270,7 @@ class AppToolsTest {
 
     @Test
     void consolePassesWhenAvailableAndNoPageErrors() throws Exception {
-        when(verificationService.runConsoleCheck(room)).thenReturn(new ConsoleResult(
+        when(verificationService.runConsoleCheck(eq(room), anyInt())).thenReturn(new ConsoleResult(
                 true, null, "待办应用", List.of(), List.of("console warning"), List.of("GET /favicon.ico 404"), 88L));
 
         JsonNode node = parse(tools.appConsole(null));
@@ -296,7 +305,7 @@ class AppToolsTest {
 
     @Test
     void consoleFailsOnPageErrorsAndSanitizesPageErrorMessages() throws Exception {
-        when(verificationService.runConsoleCheck(room)).thenReturn(new ConsoleResult(
+        when(verificationService.runConsoleCheck(eq(room), anyInt())).thenReturn(new ConsoleResult(
                 true, null, "Broken",
                 List.of("TypeError: x is not a function at C:\\orca\\hh_coder\\workspace\\it\\app\\output\\src\\App.tsx token=abc123secret"),
                 List.of(), List.of(), 10L));
@@ -316,7 +325,7 @@ class AppToolsTest {
 
     @Test
     void consoleReportsUnavailableWithoutThrowing() throws Exception {
-        when(verificationService.runConsoleCheck(room)).thenReturn(new ConsoleResult(
+        when(verificationService.runConsoleCheck(eq(room), anyInt())).thenReturn(new ConsoleResult(
                 false, "Chromium 未安装：未找到可执行文件", null,
                 List.of(), List.of(), List.of(), 5L));
 
@@ -339,7 +348,7 @@ class AppToolsTest {
 
     @Test
     void consoleDedicatedErrorFieldIsSanitizedEvenWhenUpstreamErrorContainsSecrets() throws Exception {
-        when(verificationService.runConsoleCheck(room)).thenReturn(new ConsoleResult(
+        when(verificationService.runConsoleCheck(eq(room), anyInt())).thenReturn(new ConsoleResult(
                 false, "Chromium 启动失败 apiKey=sk-live-SECRET-1234567890 at C:\\orca\\hh_coder\\workspace\\x", null,
                 List.of(), List.of(), List.of(), 5L));
 
@@ -361,7 +370,7 @@ class AppToolsTest {
         for (int i = 0; i < 10; i++) {
             noisy.add(("pageerror-" + i + " " + "e".repeat(400)));
         }
-        when(verificationService.runConsoleCheck(room)).thenReturn(new ConsoleResult(
+        when(verificationService.runConsoleCheck(eq(room), anyInt())).thenReturn(new ConsoleResult(
                 true, null, "Very Noisy", noisy, noisy, noisy, 42L));
 
         String result = tools.appConsole(null);
@@ -410,10 +419,11 @@ class AppToolsTest {
         assertThat(mobile.path("device").asText()).isEqualTo("mobile");
         assertThat(mobile.path("path").asText()).isEqualTo("artifacts/screenshot-mobile-1700000000000.png");
 
-        JsonNode unknown = parse(textOf(tools.appScreenshot("tablet")));
-        assertThat(unknown.path("device").asText()).isEqualTo("desktop");
-        verify(previewService, times(2)).captureScreenshot(APP_ID, USER_ID, "desktop");
+        JsonNode tablet = parse(textOf(tools.appScreenshot("tablet")));
+        assertThat(tablet.path("device").asText()).isEqualTo("tablet");
+        verify(previewService, times(1)).captureScreenshot(APP_ID, USER_ID, "desktop");
         verify(previewService).captureScreenshot(APP_ID, USER_ID, "mobile");
+        verify(previewService).captureScreenshot(APP_ID, USER_ID, "tablet");
     }
 
     @Test
@@ -483,6 +493,12 @@ class AppToolsTest {
                 .port(20001)
                 .activeVersionId("v0")
                 .build());
+        when(previewService.refreshPreview(APP_ID, USER_ID, RUN_ID)).thenReturn(AppPreviewVO.builder()
+                .status("RUNNING")
+                .url("http://127.0.0.1:20001")
+                .port(20001)
+                .activeVersionId("v0")
+                .build());
 
         JsonNode node = parse(tools.appPreview(null));
         assertThat(node.path("ok").asBoolean()).isTrue();
@@ -495,7 +511,8 @@ class AppToolsTest {
 
         JsonNode refreshed = parse(tools.appPreview(true));
         assertThat(refreshed.path("refreshed").asBoolean()).isTrue();
-        verify(previewService, times(2)).ensurePreview(APP_ID, USER_ID, RUN_ID);
+        verify(previewService, times(1)).ensurePreview(APP_ID, USER_ID, RUN_ID);
+        verify(previewService, times(1)).refreshPreview(APP_ID, USER_ID, RUN_ID);
     }
 
     @Test
@@ -529,26 +546,25 @@ class AppToolsTest {
                 .toArray(Method[]::new);
         assertThat(toolMethods)
                 .extracting(method -> method.getAnnotation(Tool.class).name())
-                .containsExactlyInAnyOrder("app_verify", "app_console", "app_screenshot", "app_preview");
+                .containsExactlyInAnyOrder("app_verify", "app_typecheck", "app_console", "app_screenshot",
+                        "app_preview", "app_check", "app_interact");
 
-        Set<String> allowedParamNames = new LinkedHashSet<>(List.of("type_check", "wait_ms", "device", "refresh"));
+        Set<String> allowedParamNames = new LinkedHashSet<>(List.of("type_check", "wait_ms", "device",
+                "full_page", "scroll_y", "selector", "refresh", "devices", "steps", "screenshot"));
         Set<String> seen = new LinkedHashSet<>();
         for (Method method : toolMethods) {
             String toolName = method.getAnnotation(Tool.class).name();
             Parameter[] parameters = method.getParameters();
-            assertThat(parameters).as("%s takes at most one optional parameter", toolName).hasSizeLessThanOrEqualTo(1);
             for (Parameter parameter : parameters) {
                 ToolParam toolParam = parameter.getAnnotation(ToolParam.class);
                 assertThat(toolParam).as("%s parameter %s needs @ToolParam", toolName, parameter.getName()).isNotNull();
                 assertThat(allowedParamNames).as("%s param name", toolName).contains(toolParam.name());
-                assertThat(toolParam.required()).as("%s parameter is optional", toolName).isFalse();
+                boolean required = "app_interact".equals(toolName) && "steps".equals(toolParam.name());
+                assertThat(toolParam.required()).as("%s parameter required flag", toolName).isEqualTo(required);
                 assertThat(parameter.getType())
                         .as("%s parameter %s must be a scalar flag/value, never a path", toolName, toolParam.name())
                         .isIn(Boolean.class, Integer.class, String.class);
                 seen.add(toolParam.name());
-                if (parameter.getType() == String.class) {
-                    assertThat(toolParam.name()).as("only device is a string parameter").isEqualTo("device");
-                }
             }
         }
         assertThat(seen).containsExactlyInAnyOrderElementsOf(allowedParamNames);
@@ -587,6 +603,214 @@ class AppToolsTest {
         Toolkit toolkit = new Toolkit();
 
         toolkit.registerTool(tools);
+    }
+
+    // ------------------------------------------------------------------
+    // Verification cache / repair counting / new tools
+    // ------------------------------------------------------------------
+
+    @Test
+    void verifyShortCircuitsSameSourceAndCountsFailuresOnlyAfterSourceChanges() throws Exception {
+        when(verificationService.sourceFingerprint(room)).thenReturn("fp-1", "fp-1", "fp-2", "fp-2");
+        when(verificationService.runBuild(room)).thenReturn(new BuildResult(false, 1, "build error", false, 10L));
+        when(previewService.isPreviewRunning(APP_ID)).thenReturn(true);
+
+        JsonNode first = parse(tools.appVerify(null));
+        assertThat(first.path("ok").asBoolean()).isFalse();
+        assertThat(first.path("cached").asBoolean()).isFalse();
+        assertThat(tools.verifyFailures()).isEqualTo(1);
+
+        JsonNode second = parse(tools.appVerify(null));
+        assertThat(second.path("ok").asBoolean()).isFalse();
+        assertThat(second.path("cached").asBoolean()).isTrue();
+        assertThat(second.path("sourceUnchanged").asBoolean()).isTrue();
+        assertThat(second.path("summary").asText()).contains("未计入修复轮次");
+        assertThat(tools.verifyFailures()).as("same source retry does not consume repair rounds").isEqualTo(1);
+
+        JsonNode third = parse(tools.appVerify(null));
+        assertThat(third.path("cached").asBoolean()).isFalse();
+        assertThat(tools.verifyFailures()).isEqualTo(2);
+
+        parse(tools.appVerify(null));
+        assertThat(tools.verifyFailures()).isEqualTo(2);
+        verify(verificationService, times(2)).runBuild(room);
+        assertThat(tools.verifyAttempts()).isEqualTo(4);
+    }
+
+    @Test
+    void verifySuccessIsCachedForTheSameSource() throws Exception {
+        when(verificationService.sourceFingerprint(room)).thenReturn("fp-1", "fp-1");
+        when(verificationService.runBuild(room)).thenReturn(new BuildResult(true, 0, "ok", false, 10L));
+        when(previewService.isPreviewRunning(APP_ID)).thenReturn(true);
+
+        JsonNode first = parse(tools.appVerify(null));
+        JsonNode second = parse(tools.appVerify(null));
+
+        assertThat(first.path("ok").asBoolean()).isTrue();
+        assertThat(first.path("cached").asBoolean()).isFalse();
+        assertThat(second.path("ok").asBoolean()).isTrue();
+        assertThat(second.path("cached").asBoolean()).isTrue();
+        assertThat(second.path("summary").asText()).contains("缓存命中");
+        verify(verificationService, times(1)).runBuild(room);
+    }
+
+    @Test
+    void typecheckUsesItsOwnCommandAndCache() throws Exception {
+        when(verificationService.sourceFingerprint(room)).thenReturn("fp-1", "fp-1");
+        when(verificationService.runTypecheck(room)).thenReturn(new BuildResult(true, 0, "tsc ok", false, 10L));
+        when(previewService.isPreviewRunning(APP_ID)).thenReturn(true);
+
+        JsonNode first = parse(tools.appTypecheck());
+        JsonNode second = parse(tools.appTypecheck());
+
+        assertThat(first.path("ok").asBoolean()).isTrue();
+        assertThat(first.path("mode").asText()).isEqualTo("typecheck");
+        assertThat(second.path("cached").asBoolean()).isTrue();
+        verify(verificationService, times(1)).runTypecheck(room);
+    }
+
+    @Test
+    void consolePassesWaitMsAndCachesTheResult() throws Exception {
+        when(verificationService.sourceFingerprint(room)).thenReturn("fp-1", "fp-1");
+        ConsoleResult console = new ConsoleResult(true, null, "App", List.of(), List.of(), List.of(), 10L);
+        when(verificationService.runConsoleCheck(eq(room), eq(777))).thenReturn(console);
+
+        JsonNode first = parse(tools.appConsole(777));
+        JsonNode second = parse(tools.appConsole(777));
+
+        assertThat(first.path("ok").asBoolean()).isTrue();
+        assertThat(first.path("waitMs").asInt()).isEqualTo(777);
+        assertThat(first.path("cached").asBoolean()).isFalse();
+        assertThat(second.path("cached").asBoolean()).isTrue();
+        verify(verificationService, times(1)).runConsoleCheck(room, 777);
+    }
+
+    @Test
+    void consoleFailsWhenSameOriginRequestsFail() throws Exception {
+        when(verificationService.sourceFingerprint(room)).thenReturn("fp-1");
+        ConsoleResult console = new ConsoleResult(true, null, "App", List.of(), List.of(),
+                List.of("{\"url\":\"http://127.0.0.1:5173/src/missing.ts\",\"status\":404}"), 10L);
+        when(verificationService.runConsoleCheck(eq(room), anyInt())).thenReturn(console);
+        when(verificationService.blockingRequestCount(console)).thenReturn(1);
+
+        JsonNode node = parse(tools.appConsole(null));
+
+        assertThat(node.path("ok").asBoolean()).isFalse();
+        assertThat(node.path("blockingFailedRequests").asInt()).isEqualTo(1);
+        assertThat(node.path("summary").asText()).contains("阻断性请求失败");
+    }
+
+    @Test
+    void screenshotSupportsOptionsAndCompressesImage() throws Exception {
+        when(verificationService.sourceFingerprint(room)).thenReturn("fp-1");
+        byte[] png = tinyPng();
+        when(previewService.captureScreenshot(APP_ID, USER_ID, "mobile", true, 1200, ".card"))
+                .thenReturn(new ScreenshotCapture("artifacts/shot.png", png));
+
+        ToolResultBlock block = tools.appScreenshot("mobile", true, 1200, ".card");
+
+        JsonNode node = parse(textOf(block));
+        assertThat(node.path("ok").asBoolean()).isTrue();
+        assertThat(node.path("device").asText()).isEqualTo("mobile");
+        assertThat(node.path("fullPage").asBoolean()).isTrue();
+        assertThat(node.path("scrollY").asInt()).isEqualTo(1200);
+        assertThat(node.path("selector").asText()).isEqualTo(".card");
+        assertThat(node.path("imageIncluded").asBoolean()).isTrue();
+        assertThat(node.path("mediaType").asText()).isEqualTo("image/jpeg");
+        ImageBlock image = imageOf(block);
+        assertThat(image).isNotNull();
+        assertThat(((Base64Source) image.getSource()).getMediaType()).isEqualTo("image/jpeg");
+    }
+
+    @Test
+    void screenshotRejectsInvalidSelector() {
+        ToolResultBlock block = tools.appScreenshot("desktop", null, null, "x".repeat(201));
+
+        assertThat(block.getState()).isEqualTo(ToolResultState.ERROR);
+        JsonNode node = parse(textOf(block));
+        assertThat(node.path("ok").asBoolean()).isFalse();
+        assertThat(node.path("summary").asText()).contains("selector 非法");
+        verifyNoMoreInteractions(previewService);
+    }
+
+    @Test
+    void checkCombinesBuildConsoleAndScreenshotsAndReusesBuild() throws Exception {
+        when(verificationService.sourceFingerprint(room)).thenReturn("fp-1", "fp-1");
+        when(verificationService.runBuild(room)).thenReturn(new BuildResult(true, 0, "ok", false, 10L));
+        ConsoleResult console = new ConsoleResult(true, null, "App", List.of(), List.of(), List.of(), 20L);
+        ScreenshotCapture desktop = new ScreenshotCapture("artifacts/check-desktop.png", tinyPng());
+        when(previewService.combinedCheck(eq(APP_ID), eq(USER_ID), eq(List.of("desktop", "mobile")), eq(true), eq(2000)))
+                .thenReturn(new PreviewCheckResult(true, console, List.of(desktop)));
+
+        ToolResultBlock firstBlock = tools.appCheck("desktop,mobile", 2000, true);
+        JsonNode first = parse(textOf(firstBlock));
+        assertThat(first.path("ok").asBoolean()).isTrue();
+        assertThat(first.path("buildOk").asBoolean()).isTrue();
+        assertThat(first.path("buildCached").asBoolean()).isFalse();
+        assertThat(first.path("screenshots")).hasSize(1);
+        assertThat(first.path("screenshots").get(0).path("imageIncluded").asBoolean()).isTrue();
+        assertThat(imageOf(firstBlock)).isNotNull();
+
+        ToolResultBlock secondBlock = tools.appCheck("desktop,mobile", 2000, true);
+        JsonNode second = parse(textOf(secondBlock));
+        assertThat(second.path("buildCached").asBoolean()).isTrue();
+        verify(verificationService, times(1)).runBuild(room);
+        verify(previewService, times(2)).combinedCheck(APP_ID, USER_ID, List.of("desktop", "mobile"), true, 2000);
+    }
+
+    @Test
+    void interactPassesPlanAndReturnsStepResult() throws Exception {
+        when(verificationService.sourceFingerprint(room)).thenReturn("fp-1");
+        ConsoleResult console = new ConsoleResult(true, null, "App", List.of(), List.of(), List.of(), 10L);
+        ScreenshotCapture shot = new ScreenshotCapture("artifacts/interact.png", tinyPng());
+        when(previewService.interact(eq(APP_ID), eq(USER_ID), anyString()))
+                .thenAnswer(invocation -> new InteractionResult(true, true, null, console,
+                        List.of(Map.of("index", 0, "action", "click", "ok", true)),
+                        List.of(shot), 12L));
+
+        String steps = "[{\"action\":\"click\",\"text\":\"添加\"}]";
+        ToolResultBlock block = tools.appInteract(steps, true);
+        JsonNode node = parse(textOf(block));
+
+        assertThat(node.path("ok").asBoolean()).isTrue();
+        assertThat(node.path("steps")).hasSize(1);
+        assertThat(node.path("steps").get(0).path("action").asText()).isEqualTo("click");
+        assertThat(node.path("screenshots")).hasSize(1);
+        assertThat(imageOf(block)).isNotNull();
+        ArgumentCaptor<String> planCaptor = ArgumentCaptor.forClass(String.class);
+        verify(previewService).interact(eq(APP_ID), eq(USER_ID), planCaptor.capture());
+        JsonNode plan = JSON.readTree(planCaptor.getValue());
+        assertThat(plan.path("steps")).hasSize(1);
+        assertThat(plan.path("screenshot").asBoolean()).isTrue();
+    }
+
+    @Test
+    void interactRejectsTooManyStepsOrInvalidJson() {
+        ToolResultBlock tooMany = tools.appInteract("[{\"action\":\"wait\",\"ms\":1},".repeat(21) + "]", null);
+        // the malformed JSON above is rejected first; build a valid oversized array separately
+        String valid = "[" + "{\"action\":\"wait\",\"ms\":1},".repeat(20) + "{\"action\":\"wait\",\"ms\":1}]";
+        ToolResultBlock oversized = tools.appInteract(valid, null);
+
+        assertThat(tooMany.getState()).isEqualTo(ToolResultState.ERROR);
+        assertThat(oversized.getState()).isEqualTo(ToolResultState.ERROR);
+        assertThat(textOf(oversized)).contains("1-20");
+        verifyNoMoreInteractions(previewService);
+    }
+
+    private static byte[] tinyPng() throws Exception {
+        BufferedImage image = new BufferedImage(40, 30, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = image.createGraphics();
+        try {
+            g.setColor(Color.WHITE);
+            g.fillRect(0, 0, 40, 30);
+            g.setColor(Color.RED);
+            g.fillRect(5, 5, 10, 10);
+        } finally {
+            g.dispose();
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", out);
+        return out.toByteArray();
     }
 
     // ------------------------------------------------------------------

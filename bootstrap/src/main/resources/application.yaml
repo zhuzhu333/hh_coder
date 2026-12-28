@@ -74,6 +74,19 @@ hh:
     pids-limit: ${HH_APP_PIDS_LIMIT:1024}
     run-timeout: ${HH_APP_RUN_TIMEOUT:PT60M}
     max-repair-rounds: ${HH_APP_MAX_REPAIR_ROUNDS:3}
+    gate-repair-rounds: ${HH_APP_GATE_REPAIR_ROUNDS:2}
+    tool-result-cache-enabled: ${HH_APP_TOOL_RESULT_CACHE_ENABLED:true}
+    event-delta-flush-ms: ${HH_APP_EVENT_DELTA_FLUSH_MS:150}
+    console-wait-default-ms: ${HH_APP_CONSOLE_WAIT_DEFAULT_MS:1500}
+    console-wait-max-ms: ${HH_APP_CONSOLE_WAIT_MAX_MS:30000}
+    screenshot-image-max-bytes: ${HH_APP_SCREENSHOT_IMAGE_MAX_BYTES:1048576}
+    screenshot-image-max-edge: ${HH_APP_SCREENSHOT_IMAGE_MAX_EDGE:1280}
+    screenshot-retain-images: ${HH_APP_SCREENSHOT_RETAIN_IMAGES:2}
+    preview-prewarm-enabled: ${HH_APP_PREVIEW_PREWARM_ENABLED:true}
+    npm-cache-volume: ${HH_APP_NPM_CACHE_VOLUME:hh-npm-cache}
+    draft-snapshot-enabled: ${HH_APP_DRAFT_SNAPSHOT_ENABLED:true}
+    draft-keep-count: ${HH_APP_DRAFT_KEEP_COUNT:2}
+    draft-ttl: ${HH_APP_DRAFT_TTL:PT168H}
     max-tool-calls: ${HH_APP_MAX_TOOL_CALLS:500}
     max-agent-iters: ${HH_APP_MAX_AGENT_ITERS:500}
     tool-timeout: ${HH_APP_TOOL_TIMEOUT:PT120S}

@@ -102,7 +102,43 @@ public class AppProperties {
     private int maxAgentIters = 500;
 
     /** 截图工具回传图片块的最大 PNG 原始字节数，超过时仅返回截图产物路径。 */
-    private int screenshotImageMaxBytes = 4 * 1024 * 1024;
+    private int screenshotImageMaxBytes = 1024 * 1024;
+
+    /** 回传视觉模型前压缩截图的最长边（像素）。 */
+    private int screenshotImageMaxEdge = 1280;
+
+    /** 会话上下文中保留的最近工具截图数量（更早的工具图片在格式化请求时省略）。 */
+    private int screenshotRetainImages = 2;
+
+    /** 门禁失败后在同一次 run 内自动回喂修复的最大轮次。 */
+    private int gateRepairRounds = 2;
+
+    /** 同一 run 内按源码指纹/参数缓存验证结果，重复调用短路。 */
+    private boolean toolResultCacheEnabled = true;
+
+    /** 文本 delta 事件合并落库的时间窗（毫秒）。 */
+    private int eventDeltaFlushMs = 150;
+
+    /** app_console / app_check 默认页面 settle 等待（毫秒）。 */
+    private int consoleWaitDefaultMs = 1500;
+
+    /** app_console / app_check 可接受的最大页面等待（毫秒）。 */
+    private int consoleWaitMaxMs = 30000;
+
+    /** run 启动时并行预热应用预览容器（首次容器创建/npm ci 不再阻塞 Agent 开始）。 */
+    private boolean previewPrewarmEnabled = true;
+
+    /** 运行时容器共享的 npm 缓存命名卷；空则每个容器使用自己的 home 缓存。 */
+    private String npmCacheVolume = "hh-npm-cache";
+
+    /** 最终失败/取消/超时前保存失败工作草稿快照（不进入版本列表、不影响激活版本）。 */
+    private boolean draftSnapshotEnabled = true;
+
+    /** 每个应用保留的最近失败草稿数量。 */
+    private int draftKeepCount = 2;
+
+    /** 失败草稿的保留时长。 */
+    private Duration draftTtl = Duration.ofDays(7);
 
     /** 单工具默认超时。 */
     private Duration toolTimeout = Duration.ofSeconds(120);
